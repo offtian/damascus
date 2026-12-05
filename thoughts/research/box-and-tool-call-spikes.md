@@ -6,8 +6,8 @@ Run on 5 Dec 2026 on the M3 Max (64 GB). Scripts are in `spikes/`. This is a poi
 
 | Spike | Result |
 | --- | --- |
-| 1.3a Agents SDK + Ollama tool calls, from a box through the relay | **Passes for `qwen3.6:latest`** (10 of 10 runs, valid tool calls only). Qwen3-Coder-30B and Devstral 24B not yet run: not downloaded |
-| 1.3b Baseline agents with only the relay reachable | **Not run** |
+| 1.3a Agents SDK + Ollama tool calls, from a box through the relay | **Passes for `qwen3.6:latest` only** (10 of 10 runs valid). Devstral 24B reaches 7 of 10 and Qwen3-Coder-30B 0 of 10, both under the bar of 8 |
+| 1.3b Baseline agents with only the relay reachable | **Both run**: mini-swe-agent and OpenHands CLI each fixed the sample repository |
 | 1.3c Local box runtime | **Docker Desktop passes** the network criteria. OrbStack and Apple `container` not installed, so not tested. Docker file sharing is still at its default and needs changing by hand |
 
 ## 1.3c Box runtime: Docker Desktop
@@ -39,25 +39,53 @@ Findings:
 
 ## 1.3a Tool calls through the Agents SDK
 
-Setup: `spikes/agent_spike.py` runs inside a box, using openai-agents 0.26.2 on the Chat Completions path against the relay (Ollama 0.40.21). Each run gives the agent a two-file repo with a failing test and three tools (`read_file`, `write_file`, `run_tests`). A run counts as valid only if every tool call names a real tool with arguments that parse and carry the required fields, no turn announces a tool call without making one, and the SDK raises no error.
+Setup: `spikes/agent_spike.py` runs inside a box, using openai-agents 0.26.2 against the relay (Ollama 0.40.21). Each run gives the agent a two-file repo with a failing test and three tools (`read_file`, `write_file`, `run_tests`). A run counts as valid only if it makes at least one tool call, every call names a real tool with arguments that parse and carry the required fields, no turn writes a tool call out as text without making it, and the SDK raises no error. Each model had one uncounted warm-up run, then ten counted runs.
 
-| Model | Valid-only runs | Tests pass at end | Tokens per second | Wall time per run |
+On the Responses path (`OpenAIResponsesModel`):
+
+| Model | Valid runs | Tests pass at end | Tokens per second, median (range) | Wall time per run |
 | --- | --- | --- | --- | --- |
-| `qwen3.6:latest` (23 GB, Q4\_K\_M) | 10 of 10 | 10 of 10 | 83 to 84 | 8 to 14 s |
-| Qwen3-Coder-30B | not yet run | | | |
-| Devstral 24B | not yet run | | | |
+| `qwen3.6:latest` (23 GB, Q4\_K\_M, 36B MoE) | 10 of 10 | 10 of 10 | 74 (52 to 86) | 12 to 20 s |
+| `devstral:24b` (14 GB, Q4\_K\_M, 23.6B dense) | 7 of 10 | 5 of 10 | 22 (21 to 23) | 6 to 23 s |
+| `qwen3-coder:30b` (18 GB, Q4\_K\_M, 30.5B MoE) | 0 of 10 | 4 of 10 | 87 (86 to 88) | 4 to 5 s |
+
+Speed and wall time cover only runs that made a tool call. The Qwen runs were timed while a model download was in progress; the Devstral runs were not.
+
+Earlier runs on the Chat Completions path (`OpenAIChatCompletionsModel`):
+
+| Model | Valid runs | Tests pass at end |
+| --- | --- | --- |
+| `qwen3.6:latest` | 10 of 10 | 10 of 10 |
+| `qwen3-coder:30b` | 0 of 10 | 5 of 10 |
 
 Findings:
 
-- **`qwen3.6:latest` meets the bar** (at least 8 of 10). Every run made four tool calls, fixed the bug and left the test file alone.
+- **Only `qwen3.6:latest` meets the bar** of at least 8 valid runs in 10. Every run fixed the bug and left the test file alone.
+- **`qwen3-coder:30b` writes tool calls as text.** In 6 runs the first reply contained `<function=read_file>` markup as plain text and no call, so nothing happened. In the 4 runs that fixed the bug, the closing message ended in a stray `<tool_call>` tag, which the validity rule counts against it. It also scored 0 of 10 on Chat Completions, so the endpoint is not the cause. Whether the fault is the model or Ollama's parser for it was not established.
+- **Devstral's three invalid runs made no tool call**: it said it would read a file, or invented the file's contents, and stopped.
 - **The local `qwen3.6:latest` is not the model the plan describes.** `ollama show` reports a 36B mixture-of-experts architecture at 23 GB, not a dense 27B at about 17 GB.
 - **Minutes per ticket is not measured.** The task is a toy that finishes in seconds; a real figure needs real tickets from the eval set.
-- **A tool call cut off by `max_tokens` leaves nothing behind.** With thinking off (`reasoning_effort: "none"`), caps of 60, 300 and 1000 tokens, streamed and not, all ended with `finish_reason: "length"`, no tool call and no content. With thinking on, caps of 60, 600 and 1500 were all spent on reasoning before any call started, which is why the probe turns thinking off. A request for a 3-line file at a cap of 300 returned its tool call, so the missing calls are down to the cap. The dev loop must treat `finish_reason: "length"` as its own failure class and retry with a larger cap.
-- **The first request after a model loads is slow.** The first smoke run took 25 s at 41 tokens per second; later runs took about 12 s at 83.
-- **Tracing must be disabled in the box** (`set_tracing_disabled(True)`), or the SDK tries to reach `api.openai.com`.
+- **Ollama does not report truncation on the Responses path.** A reply cut off by `max_output_tokens` came back as `status: "completed"`, `incomplete_details: null`, an empty message and no tool call (all three models at a cap of 60; `qwen3.6` also at 300, with thinking on and off). Chat Completions reported `finish_reason: "length"`. The spike treats "output tokens at the cap" as truncation, and the dev loop needs the same rule.
+- **Tracing must not reach OpenAI from the box.** The spike disables it (`set_tracing_disabled(True)`); otherwise the SDK tries `api.openai.com`.
+
+## 1.3b Baseline agents with only the relay reachable
+
+Setup: `spikes/baselines.Dockerfile` installs mini-swe-agent 2.4.6 and OpenHands CLI 1.16.0 at build time, ignoring releases less than a week old, with LiteLLM pinned to 1.111.0. `spikes/baseline_spike.py` runs each headless in a hardened box against `qwen3.6:latest`, on the same sample repository. One run each.
+
+| Agent | Exit code | Tests pass | Test file untouched | Wall time |
+| --- | --- | --- | --- | --- |
+| mini-swe-agent | 0 | yes | yes | 28 s |
+| OpenHands CLI | 0 | yes | yes | 248 s |
+
+- **Both run with only the relay reachable**, over Chat Completions, with no account or login.
+- **mini-swe-agent** needs `LITELLM_LOCAL_MODEL_COST_MAP=True`; without it LiteLLM tries to fetch a price list from GitHub at start, fails and falls back.
+- **OpenHands** tried `pypi.org` and a `git clone` of its public skills repository from GitHub. Both failed and it carried on without them.
+- **OpenHands CLI 1.16.0 does not install cleanly**: `openhands-sdk` imports `authlib` without installing it.
+- **The connection log is partial.** It records only what the agents' Python processes try, not native HTTP clients or the shell commands they spawn. The internal network blocks those either way.
 
 ## Still to do
 
-- Run 1.3a for Qwen3-Coder-30B and Devstral 24B once they are downloaded.
-- Run 1.3b, or record why it cannot run.
-- Step 1.4 (model shortlist) needs your decision once the table above is complete.
+- OrbStack and Apple `container` are untested.
+- Docker Desktop file sharing needs limiting by hand.
+- Step 1.4 (model shortlist) needs your decision.
+- Whether Ollama's Responses endpoint lets Codex CLI drive local models is untested. It is currently limited to hosted models.
