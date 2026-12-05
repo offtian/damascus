@@ -11,7 +11,7 @@ Plan 1 Phase 1 (contracts and spikes). Each step's gate and answer are in [Plan 
 | 1.1 contracts, 1.2 decision table | Approved; merged (PR #1) |
 | 1.5 ticket workflow | Merged (PR #2) |
 | 1.3 spikes | Run; draft (PR #3). OrbStack and Apple `container` untested |
-| 1.4 model shortlist | Waiting on your decision |
+| 1.4 model shortlist | `qwen3.6:latest` approved as the local model; hosted baseline open (T4) |
 
 ## How to use these plans
 

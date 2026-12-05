@@ -22,12 +22,12 @@ Build the factory that turns an approved spec into a reviewed pull request witho
 
 ## Key unresolved issues
 
-- **Model shortlist** \[TBC\] · candidates set below; the spike decides which survive · you, step 1.4.
+- **Hosted baseline model** \[TBC\] (decision T4) · the local model is settled in step 1.4 · you.
 - **Local container runtime** \[TBC\] · Docker Desktop, OrbStack or Apple's `container` · spike 1.3c.
 - **Baseline agents offline** \[TBC\] · can mini-swe-agent and OpenHands CLI run with only the relay reachable · spike 1.3b.
 - **Max send-backs per ticket** \[TBC\] · default proposed: 2 · you, step 3.3.
 
-None of these block Phase 1, which exists to settle them. 1.1 and 1.2 are approved; Phase 2 should not start until 1.4 is approved too.
+None of these block Phase 1, which exists to settle them. 1.1, 1.2 and the local model in 1.4 are approved.
 
 ## Phased plan
 
@@ -40,7 +40,7 @@ None of these block Phase 1, which exists to settle them. 1.1 and 1.2 are approv
 | 1.3a | Spike: Agents SDK + Ollama tool calls, from a box through the relay | \[AUTONOMOUS\] | Prove the Responses path works with the shortlisted local models for file edit and test-run tools | In: the three candidates below. Out: spike notes, tool-call validity, tokens per second, minutes per ticket | Malformed tool calls; Ollama reports a truncated reply as completed on the Responses path | At least 8 of 10 scripted runs produce only valid tool calls for at least one candidate; truncation handled |
 | 1.3b | Spike: baseline agents via relay, no other egress | \[AUTONOMOUS\] | Check that mini-swe-agent and OpenHands CLI run with only the relay reachable | In: both agents. Out: yes/no with evidence for each | An agent phones home or needs its own auth | Runs a sample ticket with egress blocked, or documented reason it cannot |
 | 1.3c | Spike: local box runtime | \[AUTONOMOUS\] | Pick Docker Desktop, OrbStack or Apple's `container` (one lightweight VM per container) for the `BoxBackend` | In: Mac. Out: spike notes, box start time, isolation findings | Apple `container` may not support an internal-only network with a relay; Docker Desktop shares your home folder with its VM by default | Box reaches the relay and nothing else: not the internet, not `host.docker.internal`, not your LAN, not Ollama directly; Docker file sharing limited to one folder |
-| 1.4 | Model shortlist per step (spec, dev, review) | \[NEEDS APPROVAL\] Which of the local candidates below go forward, and which hosted model is the baseline? | Fix the models Phase 2 and Plan 4 run against | In: 1.3a results, decision T4. Out: shortlist with tokens per second and minutes per ticket on your Mac | Shortlist too weak to finish any ticket | Each listed model passed 1.3a or is the hosted baseline |
+| 1.4 | Model shortlist per step (spec, dev, review) | \[APPROVED\] `qwen3.6:latest` is the local model for spec, dev and review (5 Dec); it was the only candidate to pass 1.3a. The hosted baseline is still open (T4) | Fix the models Phase 2 and Plan 4 run against | In: 1.3a results, decision T4. Out: shortlist with tokens per second and minutes per ticket on your Mac | Shortlist too weak to finish any ticket | Each listed model passed 1.3a or is the hosted baseline |
 | 1.5 | Orchestrator runtime | \[APPROVED\] Temporal (5 Dec); DBOS is the lighter fallback | Durable ticket workflows that survive restarts, Mac sleep and hour-long waits for your merge | In: 1.1 contract. Out: one ticket workflow (spec, build image, dev box, review, gate, PR, wait for merge) running on the local Temporal dev server | One more process to run on the Mac; the Temporal integration for the Agents SDK pins an older SDK version, so it is skipped for now | Killing the orchestrator mid-ticket and restarting resumes the ticket at the same step with no duplicate box or PR |
 
 **Local shortlist for the M3 Max, 64 GB** (candidates for spike 1.3a, taken from third-party roundups dated Nov 2026 and not yet verified by us):
