@@ -24,7 +24,7 @@ from agents import (
     function_tool,
 )
 from openai import AsyncOpenAI
-from opentelemetry.trace import Tracer
+from opentelemetry.trace import StatusCode, Tracer
 from sample import PROMPT, TESTS, write_repo
 
 from damascus import tracing
@@ -149,6 +149,8 @@ async def one_run(model: str, tracer: Tracer) -> dict[str, Any]:
             answer = str(result.final_output)
         except Exception as exc:  # noqa: BLE001 - the spike records every failure class
             stats["error"] = f"{type(exc).__name__}: {exc}"[:300]
+            span.record_exception(exc)
+            span.set_status(StatusCode.ERROR, stats["error"])
         stats["wall_seconds"] = round(time.monotonic() - started, 1)
         stats["model_seconds"] = round(stats["model_seconds"], 1)
         stats["tokens_per_second"] = round(

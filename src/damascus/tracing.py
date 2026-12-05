@@ -108,6 +108,8 @@ def main() -> None:
     args = parser.parse_args()
     sent, rejected = upload(sys.stdin, args.server, args.experiment_id)
     print(f"sent {sent} spans, rejected {rejected}")
+    if rejected:
+        sys.exit(1)  # so a caller keeps the log, which may be the only copy
 
 
 if __name__ == "__main__":
