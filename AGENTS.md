@@ -4,7 +4,7 @@ This file provides guidance to coding agents working in this repository.
 
 ## Status
 
-Damascus is a self-improving agent harness: a software factory that turns a Slack request into a reviewed pull request, with a learning loop on top. Plan 1 Phase 1 (contracts and spikes) is in progress: `src/damascus/contracts.py` holds the box contracts and `src/damascus/gate.py` the verdict enums and decision table. The rest of the substance is still in `docs/` and `thoughts/`.
+Damascus is a self-improving agent harness: a software factory that turns a Slack request into a reviewed pull request, with a learning loop on top. Plan 1 Phase 1 (contracts and spikes) is in progress: `src/damascus/contracts.py` holds the box contracts `src/damascus/gate.py` the verdict enums and decision table, and `src/damascus/orchestrator.py` the Temporal ticket workflow (its box and PR activities are typed contracts with no implementation yet). The rest of the substance is still in `docs/` and `thoughts/`.
 
 Plan steps carry gates. Do not write code for a step marked `[NEEDS APPROVAL]` until the user has answered the question on it; `[APPROVED]` and `[AUTONOMOUS]` steps can proceed. In Plan 1 Phase 1, steps 1.1 and 1.2 are approved; step 1.4 (model shortlist) still needs approval after spike 1.3a.
 
@@ -20,7 +20,7 @@ uv run pytest
 uv run pytest tests/test_x.py::test_name   # single test
 ```
 
-pytest imports from `src` through `pythonpath` in `pyproject.toml`, because Python 3.13 skips the editable install's `.pth` file when macOS marks it hidden.
+`tests/test_orchestrator.py` starts a local Temporal dev server, using the `temporal` CLI if it is on the PATH (`brew install temporal`) and downloading one otherwise. pytest imports from `src` through `pythonpath` in `pyproject.toml`, because Python 3.13 skips the editable install's `.pth` file when macOS marks it hidden.
 
 If the shell has another project's virtualenv active, uv warns that `VIRTUAL_ENV` does not match; `unset VIRTUAL_ENV` first.
 
