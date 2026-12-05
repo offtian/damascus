@@ -2,6 +2,17 @@
 
 Dec 5, 2026 · @Ollie Tian
 
+## Where work stands
+
+Plan 1 Phase 1 (contracts and spikes). Each step's gate and answer are in [Plan 1](01-factory-runtime.md).
+
+| Step | State |
+| --- | --- |
+| 1.1 contracts, 1.2 decision table | Approved; in review (PR #1) |
+| 1.5 ticket workflow | In review (PR #2) |
+| 1.3 spikes | Partly run; draft (PR #3) |
+| 1.4 model shortlist | Waiting on the spike results, then your decision |
+
 ## How to use these plans
 
 The design plan is split into five staged plans, one per workstream. Plans 1 to 4 together reach **POC Gate 1**: a coding agent you talk to in Slack that opens PRs against Damascus's own repo, plus evidence on whether the memory loop and the open-weights model earn their keep. Plan 5 only starts after Gate 1 passes. A production plan gets written after the MVP, not now.
