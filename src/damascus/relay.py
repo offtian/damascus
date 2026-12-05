@@ -17,6 +17,7 @@ import http.client
 import json
 import os
 import urllib.request
+from collections.abc import Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, cast
 from urllib.parse import urlsplit
@@ -43,6 +44,7 @@ ROUTES: dict[str, frozenset[str]] = {
             "store",
             "stream",
             "previous_response_id",
+            "prompt_cache_key",  # an OpenAI cache hint; sent by OpenHands
         }
     ),
     "/v1/chat/completions": frozenset(
@@ -63,6 +65,7 @@ ROUTES: dict[str, frozenset[str]] = {
             "reasoning_effort",
             "stream",
             "stream_options",
+            "prompt_cache_key",  # an OpenAI cache hint; sent by OpenHands
         }
     ),
 }
@@ -142,14 +145,17 @@ class Handler(BaseHTTPRequestHandler):
     do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = do_GET
 
 
-def mint_key(seconds: int, budget_usd: float, admin: str = "http://127.0.0.1:4000") -> str:
-    """A virtual key that expires after `seconds` and stops at `budget_usd` of spend."""
+def mint_key(
+    seconds: int, budget_usd: float, models: Sequence[str], admin: str = "http://127.0.0.1:4000"
+) -> str:
+    """A key for `models` only, which expires after `seconds` and stops at `budget_usd` spent."""
     request = urllib.request.Request(
         f"{admin}/key/generate",
         data=json.dumps(
             {
                 "duration": f"{seconds}s",
                 "max_budget": budget_usd,
+                "models": list(models),
                 "allowed_routes": ["llm_api_routes"],
             }
         ).encode(),

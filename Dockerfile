@@ -50,6 +50,11 @@ ENV PATH=/opt/venv/bin:$PATH PYTHONPATH=/repo/src
 USER box
 WORKDIR /repo
 
+# LiteLLM v1.111.0, pinned by digest and cosign-verified, with its config baked in so the
+# relay needs no host folder shared with Docker.
+FROM ghcr.io/berriai/litellm@sha256:ce00096d012719d58c52cecfa373f7c6256dd1b0ff08f6fa607e10e9628f1f46 AS relay-litellm
+COPY relay/litellm.yaml /config.yaml
+
 # The relay's front proxy: one standard-library file.
 FROM python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS relay-proxy
 COPY src/damascus/relay.py /relay.py

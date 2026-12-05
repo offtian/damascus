@@ -3,7 +3,7 @@ import os
 import subprocess
 import time
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -87,11 +87,11 @@ def _from_box(key: str, *calls: tuple[str, Mapping[str, object]]) -> list[str]:
     return out.split()
 
 
-def _key(seconds: int = 600, budget: float = 1.0) -> str:
+def _key(seconds: int = 600, budget: float = 1.0, models: Sequence[str] = (MODEL,)) -> str:
     for line in SECRETS.read_text().splitlines():
         name, _, value = line.partition("=")
         os.environ.setdefault(name, value)
-    return mint_key(seconds, budget)
+    return mint_key(seconds, budget, models)
 
 
 RELAY = "http://relay:8080"
@@ -126,9 +126,43 @@ def test_expired_key_is_refused() -> None:
 
 @relay
 def test_spend_past_the_budget_is_refused() -> None:
-    priced: dict[str, object] = {
-        **CHAT,
-        "model": "budget-probe",
-    }  # the local model at a notional price
+    priced: dict[str, object] = {**CHAT, "model": "budget-probe"}  # local, at a notional price
+    key = _key(budget=0.001, models=["budget-probe"])
     call = (f"{RELAY}/v1/chat/completions", priced)
-    assert _from_box(_key(budget=0.001), call, call) == ["200", "422"]
+    assert _from_box(key, call) == ["200"]
+    for _ in range(30):  # spend is recorded after the reply, so poll for the refusal
+        if _from_box(key, call) == ["422"]:
+            return
+        time.sleep(1)
+    pytest.fail("spend past the budget was still served after 30 s")
+
+
+@relay
+def test_key_only_reaches_its_models() -> None:
+    other: dict[str, object] = {**CHAT, "model": "budget-probe"}
+    # the proxy passes this body, so the 403 is LiteLLM refusing the model
+    assert _from_box(_key(), (f"{RELAY}/v1/chat/completions", other)) == ["403"]
+
+
+_STREAM = """
+import sys, urllib.request
+url, body, key = sys.argv[1:]
+headers = {"Content-Type": "application/json", "Authorization": "Bearer " + key}
+with urllib.request.urlopen(urllib.request.Request(url, body.encode(), headers), timeout=300) as r:
+    print(r.read().decode())
+"""
+
+
+@relay
+def test_streamed_replies_pass_through() -> None:
+    body = json.dumps({**CHAT, "stream": True})
+    out = subprocess.run(
+        ["docker", "run", "--rm", "-i", "--network", "damascus-box", "damascus-spike-box"]
+        + ["python", "-", f"{RELAY}/v1/chat/completions", body, _key()],
+        input=_STREAM,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert out.count("data: ") > 1
+    assert "[DONE]" in out

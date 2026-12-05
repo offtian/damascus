@@ -33,7 +33,7 @@ def command(agent: str, model: str) -> tuple[list[str], dict[str, str]]:
         return [*argv, "-l", "0"], env
     env = {
         "LLM_BASE_URL": RELAY,
-        "LLM_API_KEY": "spike",
+        "LLM_API_KEY": os.environ["DAMASCUS_RELAY_KEY"],
         "LLM_MODEL": f"openai/{model}",
         "LITELLM_LOCAL_MODEL_COST_MAP": "True",
     }
