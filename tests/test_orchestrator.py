@@ -28,13 +28,23 @@ from damascus.orchestrator import (
     TASK_QUEUE,
     TicketOutcome,
     TicketWorkflow,
-    touches_protected_path,
+    check_protected_paths,
     workflow_id,
 )
 
-GATE_PATCH = (
-    "diff --git a/src/damascus/gate.py b/src/damascus/gate.py\n+++ b/src/damascus/gate.py\n"
-)
+
+def edit(path: str) -> str:
+    return f"--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-a\n+b\n"
+
+
+def rename(old: str, new: str) -> str:
+    return (
+        f"diff --git a/{old} b/{new}\nsimilarity index 100%\nrename from {old}\nrename to {new}\n"
+    )
+
+
+GATE = "src/damascus/gate.py"
+PR_URL = "https://example.invalid/pr/1"
 
 
 def package() -> WorkPackage:
@@ -60,7 +70,7 @@ class Fakes:
         self,
         *,
         status: BoxStatus = BoxStatus.COMPLETED,
-        patch: str = "diff --git a/src/x.py b/src/x.py\n",
+        patch: str = edit("src/x.py"),
         review: Verdict = Verdict.APPROVE,
         tests: TestOutcome = TestOutcome.PASS,
     ) -> None:
@@ -102,9 +112,16 @@ class Fakes:
         async def open_pr(ticket: Ticket, result: BoxResult) -> str:
             self.calls["open_pr"] += 1
             self.pr_opened.set()
-            return "https://example.invalid/pr/1"
+            return PR_URL
 
-        return [build_image, run_dev_box, run_review_box, run_gate_tests, open_pr]
+        return [
+            build_image,
+            run_dev_box,
+            check_protected_paths,
+            run_review_box,
+            run_gate_tests,
+            open_pr,
+        ]
 
 
 def worker(client: Client, fakes: Fakes) -> Worker:
@@ -140,7 +157,7 @@ def test_restart_resumes_without_duplicate_box_or_pr() -> None:
                 await asyncio.wait_for(fakes.pr_opened.wait(), timeout=30)
             # The orchestrator is gone, mid-ticket, waiting for the merge. Start a new one.
             async with worker(env.client, fakes):
-                await handle.signal(TicketWorkflow.merged)
+                await handle.signal(TicketWorkflow.merged, PR_URL)
                 assert await handle.result() is TicketOutcome.MERGED
         assert fakes.calls == dict.fromkeys(
             ["build_image", "run_dev_box", "run_review_box", "run_gate_tests", "open_pr"], 1
@@ -154,7 +171,6 @@ def test_restart_resumes_without_duplicate_box_or_pr() -> None:
     [
         (Fakes(review=Verdict.SEND_BACK), TicketOutcome.SENT_BACK),
         (Fakes(tests=TestOutcome.FAIL), TicketOutcome.SENT_BACK),
-        (Fakes(patch=GATE_PATCH), TicketOutcome.ABORTED),
         (Fakes(status=BoxStatus.BUDGET_EXHAUSTED), TicketOutcome.ABORTED),
     ],
 )
@@ -163,8 +179,63 @@ def test_no_pr_unless_gate_passes(fakes: Fakes, outcome: TicketOutcome) -> None:
     assert fakes.calls["open_pr"] == 0
 
 
-def test_touches_protected_path() -> None:
-    assert touches_protected_path("", GATE_PATCH)
-    assert touches_protected_path("rename to .github/workflows/ci.yml\n")
-    assert touches_protected_path("+++ b/tests/conftest.py\n")
-    assert not touches_protected_path("+++ b/src/damascus/contracts.py\n+ gate.py conftest.py\n")
+def test_protected_patch_aborts_before_any_other_box_runs() -> None:
+    fakes = Fakes(patch=edit(GATE))
+    assert asyncio.run(run_to_end(fakes)) is TicketOutcome.ABORTED
+    assert fakes.calls == {"build_image": 1, "run_dev_box": 1}
+
+
+def test_only_the_opened_pr_completes_the_ticket() -> None:
+    async def scenario() -> None:
+        fakes = Fakes()
+        async with await dev_server() as env:
+            pkg = package()
+            handle = await env.client.start_workflow(
+                TicketWorkflow.run, pkg, id=workflow_id(pkg.ticket), task_queue=TASK_QUEUE
+            )
+            await handle.signal(TicketWorkflow.merged, "https://example.invalid/pr/999")
+            async with worker(env.client, fakes):
+                await asyncio.wait_for(fakes.pr_opened.wait(), timeout=30)
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(handle.result(), timeout=2)
+                await handle.signal(TicketWorkflow.merged, PR_URL)
+                assert await handle.result() is TicketOutcome.MERGED
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("patch", "protected"),
+    [
+        (edit(GATE), True),
+        (edit("src/damascus/GATE.py"), True),
+        (edit("src//damascus/./gate.py"), True),
+        (edit("src/damascus/x/../gate.py"), True),
+        (
+            '--- "a/src/damascus/g\\141te.py"\n+++ "b/src/damascus/g\\141te.py"\n@@ -1 +1 @@\n-a\n+b\n',
+            True,
+        ),
+        (rename(GATE, "src/damascus/moved.py"), True),
+        (rename("src/damascus/other.py", GATE), True),
+        (f"--- a/{GATE}\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n", True),
+        (edit(".github/workflows/ci.yml"), True),
+        (edit(".github"), True),
+        (edit("tests/conftest.py"), True),
+        ("not a patch", True),
+        ("", False),
+        (edit("src/damascus/contracts.py"), False),
+        (edit("docs/gate.py"), False),
+    ],
+)
+def test_check_protected_paths(patch: str, protected: bool) -> None:
+    result = BoxResult(
+        ticket_id=uuid4(),
+        spec_revision=1,
+        status=BoxStatus.COMPLETED,
+        patch="",
+        test_patch=patch,
+        tests=TestReport(passed=0, failed=0, errors=0),
+        turns_used=0,
+        tokens_used=0,
+    )
+    assert asyncio.run(check_protected_paths(result)) is protected
