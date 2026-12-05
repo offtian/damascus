@@ -16,6 +16,7 @@ stopped and rerun. `export` writes a task folder for each kept PR. Its image is
 import argparse
 import json
 import re
+import shutil
 import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -341,6 +342,8 @@ def task_files(
 
 def export() -> None:
     accepted = [v for v in load() if v.status is Status.ACCEPTED]
+    shutil.rmtree(TASKS, ignore_errors=True)
+    written = 0
     for result in accepted:
         c = result.candidate
         pr = json.loads(
@@ -351,6 +354,8 @@ def export() -> None:
                 check=True,
             ).stdout
         )
+        if pr["created_at"] < SPLIT_DATE:
+            continue  # opened before the split, so its diff was public before the cutoff
         diff = ("diff", "--binary", "--no-renames", c.base, c.merge, "--")
         patches = {
             "solution": _git(*diff, ".", ":(exclude)tests"),
@@ -360,7 +365,8 @@ def export() -> None:
             path = TASKS / f"openai-agents-python-{c.pr}" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
-    print(f"{len(accepted)} tasks in {TASKS}")
+        written += 1
+    print(f"{written} of {len(accepted)} accepted PRs written to {TASKS}")
 
 
 def main(argv: Sequence[str] | None = None) -> None:
