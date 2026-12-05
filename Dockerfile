@@ -15,6 +15,41 @@ USER box
 WORKDIR /work
 COPY spikes/sample.py spikes/netlog.py spikes/baseline_spike.py /spike/
 
+# The seed repository the eval set comes from, pinned so a rebuild sees the same
+# history. Its code only ever runs inside a build or a box, never on the Mac.
+FROM python:3.13-slim AS seed-history
+RUN apt-get update && apt-get install -y --no-install-recommends git make procps build-essential linux-libc-dev \
+    && rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir uv==0.11.26 && useradd --create-home box \
+    && git config --system --add safe.directory '*'
+ARG SEED_HEAD=f5b9a6e8a1efd5d8fe8f3407ac1bce84775ae158
+RUN git clone -q https://github.com/openai/openai-agents-python /seed && git -C /seed checkout -q "$SEED_HEAD"
+
+# The seed repository's dependencies as locked at one commit; commits sharing a lockfile
+# share the image. The project itself is not installed: a box puts its own checkout on the path.
+FROM seed-history AS seed
+ARG LOCK_AT=f5b9a6e8a1efd5d8fe8f3407ac1bce84775ae158
+WORKDIR /seed
+RUN --mount=type=cache,target=/root/.cache/uv git checkout -q "$LOCK_AT" \
+    && UV_PROJECT_ENVIRONMENT=/opt/venv UV_LINK_MODE=copy \
+       uv sync -q --frozen --all-extras --group dev --no-install-workspace --no-install-project
+USER box
+WORKDIR /work
+
+# What a task runs in: the same dependencies and a checkout of the parent commit with no
+# history, because the history holds the answer.
+FROM seed-history AS seed-checkout
+ARG BASE_COMMIT=f5b9a6e8a1efd5d8fe8f3407ac1bce84775ae158
+RUN mkdir /repo && git -C /seed archive "$BASE_COMMIT" | tar -x -C /repo
+
+FROM python:3.13-slim AS task
+RUN apt-get update && apt-get install -y --no-install-recommends git make procps \
+    && rm -rf /var/lib/apt/lists/* && useradd --create-home box
+COPY --from=seed /opt/venv /opt/venv
+COPY --from=seed-checkout --chown=box /repo /repo
+ENV PATH=/opt/venv/bin:$PATH PYTHONPATH=/repo/src
+USER box
+WORKDIR /repo
+
 # Box image for the spikes: everything is installed at build time; the box then runs offline.
 FROM python:3.13-slim AS box
 RUN pip install --no-cache-dir openai-agents==0.26.2 openinference-instrumentation-openai-agents==2.8.7 \
