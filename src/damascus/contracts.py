@@ -1,7 +1,7 @@
 """Contracts between the orchestrator and a box.
 
 A box receives a WorkPackage and returns a BoxResult; nothing else crosses the boundary.
-Every model is frozen and rejects unknown fields, so a credential cannot ride along.
+Every model is frozen and rejects unknown fields. That does not inspect what text fields contain.
 """
 
 from enum import StrEnum

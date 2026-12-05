@@ -33,7 +33,7 @@ line-length = 100
 extend-exclude = ["docs", "thoughts"]  # ruff would reformat Python snippets inside the Markdown
 
 [tool.pytest.ini_options]
-# macOS marks files under .venv hidden in synced folders, and Python 3.13 skips hidden .pth
-# files, so the editable install is not importable. Point pytest at src directly.
+# Python 3.13 skips .pth files that macOS has marked hidden, which has made the editable
+# install unimportable in this checkout. This keeps the tests independent of it.
 pythonpath = ["src"]
 testpaths = ["tests"]
