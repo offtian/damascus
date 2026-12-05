@@ -45,7 +45,7 @@ Once POC Gate 1 says go, widen the agent from "Slack plus one repo" to the full 
 | --- | --- | --- | --- | --- | --- | --- |
 | 3.1 | Move all tickets to Modal Sandboxes | \[NEEDS APPROVAL\] Switch every ticket from local containers to Modal, so nothing model-written runs on your Mac? | Stronger isolation without running a cluster | In: a Modal `BoxBackend` built for this step. Out: Modal as default `BoxBackend` | Behaviour drift between backends; cost | Plan 4 suite results within noise of the local backend; Plan 1 red-team suite passes unchanged |
 | 3.2 | vLLM serving on Modal GPUs | \[AUTONOMOUS\] | Serve the shortlisted open-weights models that do not fit the Mac, scale to zero when idle | In: 1.3 budget. Out: OpenAI-compatible endpoints behind the Modal relay | Cold starts loading 15 to 40 GB of weights; tool-call parser differences from Ollama | Plan 1 spike 1.3a validity rate holds on vLLM; idle GPU cost is zero |
-| 3.3 | Trace viewer | \[AUTONOMOUS\] | Debug a stuck box without SQL (audit, deferrable) | In: event log. Out: OTel-based viewer \[TBC\] | Another system to run | A run's spans viewable by ticket id |
+| 3.3 | Trace viewer | \[AUTONOMOUS\] | Debug a stuck box without SQL (audit, deferrable) | In: event log and the local MLflow traces (T13). Out: spans findable by ticket id in MLflow | Another system to run | A run's spans viewable by ticket id |
 | 3.4 | Online holdout | \[AUTONOMOUS\] | A fixed share of live tickets runs with the previous release | In: live tickets. Out: holdout comparison | Too few tickets for significance | Holdout share and minimum sample set before reading results |
 
 ## Risks & fallbacks

@@ -8,6 +8,10 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
+    "openai-agents>=0.26.2",
+    "openinference-instrumentation-openai-agents>=2.9.0",
+    "opentelemetry-exporter-otlp-proto-common>=1.46.1",
+    "opentelemetry-sdk>=1.46.1",
     "pydantic>=2.14.4",
     "temporalio>=1.37.0",
 ]

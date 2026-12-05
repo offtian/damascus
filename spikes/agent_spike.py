@@ -1,7 +1,7 @@
 """Can a local model drive file-edit and test-run tools through the Agents SDK?
 
 Runs inside a box; the only network peer is the relay. Usage: agent_spike.py MODEL [RUNS]
-Prints one JSON line per run, then one for the truncation probe.
+Prints a JSON line and a trace line per run, then a JSON line for the truncation probe.
 """
 
 import asyncio
@@ -18,10 +18,11 @@ from agents import (
     OpenAIResponsesModel,
     Runner,
     function_tool,
-    set_tracing_disabled,
 )
 from openai import AsyncOpenAI
 from sample import PROMPT, TESTS, write_repo
+
+from damascus import tracing
 
 RELAY = "http://relay:8080/v1"
 REPO = Path("/work/repo")
@@ -183,10 +184,11 @@ async def truncation_probe(model: str) -> dict[str, Any]:
 
 
 async def main() -> None:
-    set_tracing_disabled(True)  # tracing would try to reach api.openai.com
+    spans = tracing.start_tracing()  # also stops the SDK sending traces to api.openai.com
     model, runs = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 10
     for run in range(runs):
         print(json.dumps({"run": run, **await one_run(model)}), flush=True)
+        print(tracing.dump(spans), flush=True)
     print(json.dumps(await truncation_probe(model)), flush=True)
 
 
