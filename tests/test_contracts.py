@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -71,14 +73,26 @@ def test_box_result_round_trips(result: BoxResult) -> None:
 def test_frozen_and_closed(wp: WorkPackage) -> None:
     with pytest.raises(ValidationError):
         wp.budget = wp.budget  # frozen
-    with pytest.raises(ValidationError):
-        WorkPackage.model_validate({**wp.model_dump(mode="json"), "github_token": "x"})
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        WorkPackage.model_validate_json(
+            json.dumps({**wp.model_dump(mode="json"), "github_token": "x"})
+        )
 
 
-def test_untrusted_learning_and_long_box_rejected() -> None:
-    with pytest.raises(ValidationError):
-        Learning.model_validate({"learning_id": "a", "text": "b", "provenance": "UNTRUSTED"})
-    with pytest.raises(ValidationError):
+@pytest.mark.parametrize("provenance", ["TRUSTED", "HUMAN"])
+def test_trusted_learning_accepted(provenance: str) -> None:
+    payload = {"learning_id": "a", "text": "b", "provenance": provenance}
+    assert Learning.model_validate_json(json.dumps(payload)).provenance == provenance
+
+
+def test_untrusted_learning_rejected() -> None:
+    payload = {"learning_id": "a", "text": "b", "provenance": "UNTRUSTED"}
+    with pytest.raises(ValidationError, match="provenance"):
+        Learning.model_validate_json(json.dumps(payload))
+
+
+def test_long_box_rejected() -> None:
+    with pytest.raises(ValidationError, match="max_minutes"):
         Budget(max_turns=1, max_tokens=1, max_minutes=MAX_BOX_MINUTES + 1)
 
 

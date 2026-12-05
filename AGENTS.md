@@ -20,7 +20,7 @@ uv run pytest
 uv run pytest tests/test_x.py::test_name   # single test
 ```
 
-pytest imports from `src` through `pythonpath` in `pyproject.toml`, because Python 3.13 skips the editable install's `.pth` file when macOS marks it hidden.
+pytest imports from `src` through `pythonpath` in `pyproject.toml`. If `import damascus` fails outside pytest, macOS has marked the editable install's `.pth` file hidden, which Python 3.13 skips; `chflags -R nohidden .venv` clears it. A checkout inside an iCloud-synced folder is the suspected cause, and `UV_PROJECT_ENVIRONMENT` can place the virtualenv elsewhere.
 
 If the shell has another project's virtualenv active, uv warns that `VIRTUAL_ENV` does not match; `unset VIRTUAL_ENV` first.
 

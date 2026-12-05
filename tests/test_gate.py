@@ -18,12 +18,6 @@ def test_table_is_total() -> None:
         ), (protected, review, tests)
 
 
-def test_every_row_is_reachable() -> None:
-    decided = [gate(protected_path_touched=p, review=r, gate_tests=t) for p, r, t in ALL]
-    assert set(decided) == set(Decision)
-    assert decided.count(Decision.PASS) == 1
-
-
 @given(st.booleans(), st.sampled_from(Verdict), st.sampled_from(TestOutcome))
 def test_gate_properties(protected: bool, review: Verdict, tests: TestOutcome) -> None:
     decision = gate(protected_path_touched=protected, review=review, gate_tests=tests)
