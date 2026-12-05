@@ -7,7 +7,7 @@ Make every claim about Damascus measurable before it ships. Build a replay suite
 ## Confirmed decisions
 
 - **Eval-driven: no memory release or model swap goes live without a replay result.** Reason: the MKG gate checks consistency, not usefulness.
-- **Arms:** open weights + memory on, open weights + memory off, hosted model (at least as baseline), plus baseline agents: mini-swe-agent as the main baseline (it works with any model, including Ollama), OpenHands CLI as a strong-scaffold arm, and Codex CLI only with hosted models, since it now speaks only the Responses API. All arms run through Inspect AI with inspect\_swe. Tasks are stored in the Harbor format and built with RepoLaunch.
+- **Arms:** open weights + memory on, open weights + memory off, hosted model (at least as baseline), plus baseline agents: mini-swe-agent as the main baseline (it works with any model, including Ollama), OpenHands CLI as a strong-scaffold arm, and Codex CLI only with hosted models, since it now speaks only the Responses API. All arms run through Inspect AI with inspect\_swe. Tasks are stored in the Harbor format. Environments come from a hand-written Dockerfile (one image per lockfile), not RepoLaunch, which would add a model call per build (T10).
 - **Graders score outcomes deterministically** (hidden tests pass, gate result, lint), not by LLM judgment, for the headline metric.
 - **Online holdout is deferred to MVP** (Plan 5): at single-user volume it cannot reach significance.
 - **Decided (Ollie, 5 Dec): all evals run locally on the M3 Max, no hosting cost.** Open-weights arms use Ollama; hosted and CLI arms spend provider tokens only. Long sweeps run overnight. Modal ($30 credit) is the later option if the schedule becomes the bottleneck.
@@ -58,10 +58,16 @@ Phase 0 needs step 1.1 and a first cut of step 1.2, so those two run first.
 
 | # | Step | Gate | Goal | I/O | Risks | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1.1 | Set the split date and check test speed on the seed repo | \[APPROVED\] Seed repo is `openai/openai-agents-python` (5 Dec) | Unblock task mining | In: the seed repo. Out: licence note, split date | Repo tests too slow or need services; contamination | Test suite runs in a box in under 10 minutes; at least 100 merged PRs with added tests after the split date |
+| 1.1 | Set the split date and check test speed on the seed repo | \[APPROVED\] Seed repo is `openai/openai-agents-python` (5 Dec). **Done:** MIT licence; split date 1 Jul 2026; full suite 91 s in a hardened offline box (2 CPUs, 2 GB), 4 of 13,309 tests failing there; about 620 PRs after the split change source and tests | Unblock task mining | In: the seed repo. Out: licence note, split date | Repo tests too slow or need services; contamination | Test suite runs in a box in under 10 minutes; at least 100 merged PRs with added tests after the split date |
 | 1.2 | Mine tasks from merged PRs, aiming for 100 or more | \[AUTONOMOUS\] | Real tasks with hidden checks, enough to resolve a useful effect size | In: merged PRs. Out: task bundles (parent commit, PR description as the spec, PR-added tests as hidden tests, merge date) | Tests leak the answer; flaky tests; too few qualifying PRs in one repo | For every task, hidden tests fail on the parent commit and pass on the merge commit, three runs in a row |
 | 1.3 | Deterministic graders | \[AUTONOMOUS\] | Score solved, partially solved, broke other tests, cost, turns, tool-call validity | In: box output. Out: grade rows | Grader rewards deleting tests | Diff touching hidden-test paths is auto-failed; grader unit tests pass |
 | 1.4 | Run baselines | \[NEEDS APPROVAL\] Approve the baseline spend (hosted model and baseline agents over the suite, one seed first, provider tokens only), estimated before running? | First numbers to beat | In: 1.2, 1.3, Plan 1 shortlist. Out: baseline table keyed by model digest | Spend overrun | Cost estimate shown before the run; actual within 20% of it |
+
+**Notes on Phase 1 steps:**
+
+- **Steps 1.1 and 1.2, eval boxes:** mount `/tmp` with `exec` and install `ps`. Some upstream tests write scripts to `/tmp` and run them, and the timings and validations above were taken that way. `spikes/box.sh` mounts `/tmp` without `exec`. With `--read-only`, add `--volume /repo` so the checkout is writable; the volume is removed with the box.
+- **Step 1.2, task folders:** `uv run python -m damascus.evalset build`, then `export`, writes Harbor task folders to `data/tasks/`, which git ignores. A folder has the PR title and description in `instruction.md`, the PR's test diff and the expected test ids in `tests/`, and the merged source diff in `solution/`. The task image is the parent commit without git history, since the history contains the fix, plus the dependencies locked at that commit. `tests/test.sh` is not written yet. It scores runs, so it is a grader (step 1.3) and a protected path.
+- **Step 1.2, test plans in descriptions:** many PR descriptions list the cases the tests check. They stay, because the PR description is the spec.
 
 ### Phase 2: Replay and releases — compare arms on equal terms
 
