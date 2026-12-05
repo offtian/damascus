@@ -7,7 +7,7 @@ Dec 5, 2026 · @Ollie Tian
 Build on the **OpenAI Agents SDK (Python)** so the agent loop can run open-weights models (Ollama on your Mac for the POC, vLLM later if local serving becomes the limit) as well as hosted ones. Keep the learning substrate harness-agnostic, store it in **Postgres + pgvector** (recommended; your confirmation is decision T6), and add the one thing the Neo4j reference design lacks: **outcome-gated promotion**, so a learning, skill or model change only goes live when evals show it helps.
 
 - **Highest-leverage insight.** The neo4j-labs MKG loop (capture, extract, gate, consolidate, recall) is well engineered, but its gate judges *consistency and safety*, never *usefulness*. Nothing measures whether injected memory improves task outcomes, and its system prompt and extraction prompt are deliberately frozen. A harness that is "self-improving" in a measurable sense needs an outcome signal, holdouts and a replay eval before promotion. Part 1A names exactly this, an evaluation gate with human feedback as its reward signal because "frequency is not correctness", but marks it as a next step; the repo does not build it. This plan builds it first, using human corrections plus programmatic task outcomes as the signal.
-- **SDK.** Running non-Claude models, including local open-weights models, is a requirement, and that decides it. The OpenAI Agents SDK runs any OpenAI-compatible endpoint through `OpenAIChatCompletionsModel` or LiteLLM, lets each agent use a different model, and runs in-process. You give up Claude's richer hooks: capture moves to a custom `TracingProcessor`, and blocking moves to tool guardrails. Claude Code can be pointed at Ollama's Anthropic-compatible API, but that is not a supported Agent SDK path and its long Claude-tuned system prompt suits small local models poorly.
+- **SDK.** Running non-Claude models, including local open-weights models, is a requirement, and that decides it. The OpenAI Agents SDK runs any OpenAI-compatible endpoint through `OpenAIResponsesModel` or LiteLLM, lets each agent use a different model, and runs in-process. You give up Claude's richer hooks: capture moves to a custom `TracingProcessor`, and blocking moves to tool guardrails. Claude Code can be pointed at Ollama's Anthropic-compatible API, but that is not a supported Agent SDK path and its long Claude-tuned system prompt suits small local models poorly.
 - **Model becomes a variable the loop can tune.** With open weights in play, the replay evals compare model choices as well as memory releases, so Damascus can learn which model to route each task pattern to. Expect open-weights models to need more memory and skills support for tool use, which makes the outcome gate more important, not less.
 - **Storage.** Postgres is enough. MKG's graph work (per-project PageRank, Leiden clustering, short traversals) already has pure-Python fallbacks in the repo, and per-project memory graphs are small. Keep Neo4j only if you later link decision traces to a large enterprise knowledge graph that already lives there.
 - **Phasing.** Phase 0 tests whether curated memory helps a coding agent at all. The POC (Plans 1 to 4) builds the factory and the memory loop and ends at Gate 1. The MVP (Plan 5) adds Notion, Obsidian, a research box, Modal boxes and an online holdout. A production plan is written after the MVP. Every phase exits on an eval gate, not a feature list.
@@ -131,7 +131,7 @@ Model freedom is a hard requirement, so the OpenAI Agents SDK is the pick even t
 
 | Primitive the loop needs | Claude Agent SDK (Python) | OpenAI Agents SDK (Python) | Edge |
 | --- | --- | --- | --- |
-| Models | Claude only (Anthropic API, Bedrock, Vertex). Claude Code itself can target Ollama's Anthropic-compatible API, but not as a documented Agent SDK path | Any OpenAI-compatible endpoint (Ollama, vLLM) via `OpenAIChatCompletionsModel`, or LiteLLM / Any-LLM adapters; a different model per agent | OpenAI, decisive |
+| Models | Claude only (Anthropic API, Bedrock, Vertex). Claude Code itself can target Ollama's Anthropic-compatible API, but not as a documented Agent SDK path | Any OpenAI-compatible endpoint (Ollama, vLLM) via `OpenAIResponsesModel`, or LiteLLM / Any-LLM adapters; a different model per agent | OpenAI, decisive |
 | Event capture | \~10 hook events in Python (`PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`, `Stop`, `SubagentStart/Stop`, `PreCompact`, `Notification`, `PermissionRequest`); same names MKG wires | `RunHooks` / `AgentHooks` observe only and return `None`. A custom `TracingProcessor` sees every span: agent, generation, function, guardrail, handoff | Claude |
 | Block or rewrite a tool call | `PreToolUse` returns allow, deny, ask or defer plus `updatedInput` | Tool input and output guardrails can skip a call or replace output via tripwire | Claude, narrowly |
 | Inject recalled memory | `UserPromptSubmit` and `PostToolUse` take `additionalContext` | `instructions` can be a callable evaluated per run; `session_input_callback` reshapes history | Even: you own the loop in both |
@@ -145,7 +145,7 @@ Model freedom is a hard requirement, so the OpenAI Agents SDK is the pick even t
 
 **How the OpenAI SDK covers the gaps.** Capture: a custom `TracingProcessor` writes every span to the event log, which also replaces OpenAI's exporter, so no data leaves your boundary. Blocking: tool input guardrails on the tools that matter. Injection: a callable `instructions` that calls recall before each run. Failures: function-span errors paired with the next successful call to the same tool, as MKG does. Set `trace_include_sensitive_data=False` for OTel export and keep content only in Postgres.
 
-**Open-weights specifics.** Use the Chat Completions path (`set_default_openai_api("chat_completions")`); Responses-only features such as hosted tools are unavailable, and the SDK silently drops unsupported fields unless `strict_feature_validation` is on, so turn it on. Some providers stream tool-call deltas unreliably: set `buffer_streamed_tool_calls=True`. Pick models with solid tool calling and a 64k+ context window, since recalled memory and skills add context. Ollama is the POC server, with a lost-tool-call guard because it can drop tool calls silently; vllm-metal is the local alternative. If local serving becomes the limit, the same weights can run on vLLM on Modal GPUs (Plan 5), which is a `base_url` change. If the agent loop later needs Claude, the same SDK reaches it through LiteLLM.
+**Open-weights specifics.** Use the Responses path (`OpenAIResponsesModel`). Ollama's endpoint is stateless and has no hosted tools, and it reports a reply cut off by `max_output_tokens` as completed, so treat output tokens at the cap with no tool call as truncation. Pick models with solid tool calling and a 64k+ context window, since recalled memory and skills add context. Ollama is the POC server, with a lost-tool-call guard because it can drop tool calls silently; vllm-metal is the local alternative. If local serving becomes the limit, the same weights can run on vLLM on Modal GPUs (Plan 5), which is a `base_url` change. If the agent loop later needs Claude, the same SDK reaches it through LiteLLM.
 
 ## Storage: Postgres, not Neo4j
 
@@ -259,14 +259,13 @@ class Recall(Protocol):
 ### OpenAI Agents SDK wiring (sketch)
 
 ```python
-from agents import (Agent, ModelSettings, OpenAIChatCompletionsModel, RunConfig,
-                    RunContextWrapper, Runner, set_default_openai_api, set_trace_processors)
+from agents import (Agent, ModelSettings, OpenAIResponsesModel, RunConfig,
+                    RunContextWrapper, Runner, set_trace_processors)
 from agents.tracing import Span, Trace, TracingProcessor
 from openai import AsyncOpenAI
 import structlog
 
 log = structlog.get_logger()
-set_default_openai_api("chat_completions")
 
 
 class EventLogProcessor(TracingProcessor):
@@ -288,10 +287,10 @@ class EventLogProcessor(TracingProcessor):
     def force_flush(self) -> None: ...
 
 
-def build_model(cfg: ModelCfg) -> OpenAIChatCompletionsModel:
+def build_model(cfg: ModelCfg) -> OpenAIResponsesModel:
     # Ollama or a hosted model, always through the relay: same code, different base_url
     client = AsyncOpenAI(base_url=cfg.base_url, api_key=cfg.api_key)
-    return OpenAIChatCompletionsModel(model=cfg.name, openai_client=client)
+    return OpenAIResponsesModel(model=cfg.name, openai_client=client)
 
 
 def instructions(ctx: RunContextWrapper[SessionCtx], _agent: Agent[SessionCtx]) -> str:
@@ -398,7 +397,7 @@ Memory poisoning is the risk that matters most, because the loop writes what the
 | Stale memory | The environment changes and old learnings mislead | Salience decay by sessions, supersede on contradiction, release-level rollback, "trust the current environment" in the injected preamble |
 | Context bloat | Recalled memory crowds a smaller context window | Hard token budget per turn sized to the model, cosine floor, skill bodies behind fetch |
 | Background cost | Extraction plus judge calls on every run | Local models where evals allow, batch per ticket, skip trivial sessions, a monthly token cap at the relay |
-| Silent capability loss | Chat Completions drops Responses-only fields without error | `strict_feature_validation` on; integration test per model |
+| Silent capability loss | A local server ignores Responses fields it does not support, or misreports truncation | Integration test per model |
 | Secrets and personal data in captures | Transcripts, env dumps and config files persist in the event log and embeddings | Secret scan at the event writer, before anything is stored or embedded; OpenAI trace export replaced; firm code and notes stay out of the project |
 | Eval drift | The replay suite stops reflecting real traffic | Refresh tasks periodically from newly merged PRs |
 | Memory as an injection path into the offline box | Learnings and skills enter the dev box after the network is cut, so a poisoned learning bypasses the factory's fences | Only trusted-provenance learnings go into the ticket package; everything else passes the same secret scan, injection guards and outcome gate first |
