@@ -24,7 +24,7 @@ TASK_QUEUE = "damascus-tickets"
 # Paths that define what "passing" means; a patch touching one is aborted. Add graders, the
 # red-team suite and extractor prompts here when those files exist. A conftest.py is protected
 # wherever it is.
-PROTECTED_PATHS = ("src/damascus/gate.py", ".github/workflows")
+PROTECTED_PATHS = ("src/damascus/gate.py", "src/damascus/scoring.py", ".github/workflows")
 PROTECTED_NAMES = ("conftest.py",)
 
 
