@@ -52,7 +52,7 @@ Findings:
 - **`qwen3.6:latest` meets the bar** (at least 8 of 10). Every run made four tool calls, fixed the bug and left the test file alone.
 - **The local `qwen3.6:latest` is not the model the plan describes.** `ollama show` reports a 36B mixture-of-experts architecture at 23 GB, not a dense 27B at about 17 GB.
 - **Minutes per ticket is not measured.** The task is a toy that finishes in seconds; a real figure needs real tickets from the eval set.
-- **Truncation: a tool call cut off by `max_tokens` disappears.** With streaming and a 60-token cap, the response ended with `finish_reason: "length"` and no tool call at all, not a partial one. The dev loop must treat `finish_reason: "length"` as its own failure class and retry with a larger cap, not read the turn as a final answer.
+- **A tool call cut off by `max_tokens` leaves nothing behind.** With thinking off (`reasoning_effort: "none"`), caps of 60, 300 and 1000 tokens, streamed and not, all ended with `finish_reason: "length"`, no tool call and no content. With thinking on, caps of 60, 600 and 1500 were all spent on reasoning before any call started, so the script's own truncation probe, which leaves thinking on, cannot show this by itself. The dev loop must treat `finish_reason: "length"` as its own failure class and retry with a larger cap.
 - **The first request after a model loads is slow.** The first smoke run took 25 s at 41 tokens per second; later runs took about 12 s at 83.
 - **Tracing must be disabled in the box** (`set_tracing_disabled(True)`), or the SDK tries to reach `api.openai.com`.
 
