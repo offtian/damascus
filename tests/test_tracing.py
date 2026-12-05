@@ -2,12 +2,15 @@ import asyncio
 import base64
 import io
 import json
+import sys
 import threading
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from typing import Any
 
+import pytest
 from agents import Agent, OpenAIResponsesModel, Runner, function_tool
 from agents.tracing import get_trace_provider
 from openai import AsyncOpenAI
@@ -141,3 +144,26 @@ def test_a_run_is_traced_only_locally_and_its_spans_reach_the_server() -> None:
     assert headers["path"] == "/v1/traces"
     assert headers["X-Mlflow-Experiment-Id"] == "7"
     assert body == base64.b64decode(lines[0].removeprefix(tracing.PREFIX))
+
+
+def test_a_run_is_loaded_as_it_prints_and_keeps_what_cannot_be_loaded(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    span = tracing.PREFIX + base64.b64encode(b"span").decode()
+    script = f"print('hello'); print({span!r}); raise SystemExit(3)"
+    command = ["--", sys.executable, "-c", script]
+    received: list[bytes] = []
+
+    def collect(_: dict[str, str], body: bytes) -> bytes:
+        received.append(body)
+        return b""
+
+    with serve(collect) as url:
+        assert tracing.main(["--server", url, *command]) == 3  # the run's own exit code
+    assert received == [b"span"]
+    assert capsys.readouterr().out == "hello\n"
+
+    assert tracing.main(["--server", url, *command]) == 3  # the server is gone now
+    kept = Path(capsys.readouterr().err.split("< ")[-1].strip())
+    assert kept.read_text() == span + "\n"
+    kept.unlink()

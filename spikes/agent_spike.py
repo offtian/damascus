@@ -171,7 +171,8 @@ async def one_run(model: str, tracer: Tracer) -> dict[str, Any]:
         tags["run_id"] = uuid.uuid4().hex[:12]
         tags["prompt_version"] = PROMPT_VERSION
         tags["commit"] = os.environ.get("DAMASCUS_COMMIT", "unknown")
-        tags["model_digest"] = os.environ.get("DAMASCUS_MODEL_DIGEST", "unknown")
+        digests = os.environ.get("DAMASCUS_MODEL_DIGESTS", "").split(",")
+        tags["model_digest"] = dict(d.split("=", 1) for d in digests if d).get(model, "unknown")
         tracing.record_outcome(span, answer, tags)
     return stats
 
