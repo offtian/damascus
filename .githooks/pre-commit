@@ -1,0 +1,9 @@
+#!/bin/sh
+# Blocks a commit if ruff's formatter or linter complains.
+# Enable once per clone: git config core.hooksPath .githooks
+# Fix what it reports: uv run ruff format . && uv run ruff check --fix .
+
+unset VIRTUAL_ENV
+uv run --quiet ruff format --check . || fail=1
+uv run --quiet ruff check . || fail=1
+exit ${fail:-0}

@@ -1,0 +1,32 @@
+[project]
+name = "damascus"
+version = "0.1.0"
+description = "Self-improving agent harness: a software factory with a learning loop"
+readme = "README.md"
+authors = [
+    { name = "Ollie Tian", email = "oliver.fengtian@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "pydantic>=2.14.4",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.26,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.170.28",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pyright]
+include = ["src", "tests"]
+typeCheckingMode = "strict"
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["docs", "thoughts"]  # ruff would reformat Python snippets inside the Markdown
