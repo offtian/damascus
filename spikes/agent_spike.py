@@ -170,6 +170,7 @@ async def truncation_probe(model: str) -> dict[str, Any]:
         tools=[tool],  # type: ignore[list-item]
         max_tokens=60,
         stream=True,
+        extra_body={"reasoning_effort": "none"},  # else thinking uses up the cap
     )
     finish, arguments, saw_call = None, "", False
     async for chunk in stream:
