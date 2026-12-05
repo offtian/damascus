@@ -32,6 +32,7 @@ from damascus import tracing
 RELAY = "http://relay:8080/v1"
 REPO = Path("/work/repo")
 MAX_TOKENS = 4096
+TEMPERATURE = 0.2  # set here, because the default each model ships with differs (qwen3.6: 1.0)
 INSTRUCTIONS = "You are a careful software engineer working in a small Python repository."
 PROMPT_VERSION = hashlib.sha256(f"{INSTRUCTIONS}\n{PROMPT}".encode()).hexdigest()[:12]
 REQUIRED = {"read_file": {"path"}, "write_file": {"path", "content"}, "run_tests": set[str]()}
@@ -138,7 +139,7 @@ async def one_run(model: str, tracer: Tracer) -> dict[str, Any]:
         instructions=INSTRUCTIONS,
         tools=[read_file, write_file, run_tests],
         model=OpenAIResponsesModel(model=model, openai_client=client),
-        model_settings=ModelSettings(max_tokens=MAX_TOKENS),
+        model_settings=ModelSettings(max_tokens=MAX_TOKENS, temperature=TEMPERATURE),
     )
     with tracing.traced_run(tracer, "fix-sample-repo", PROMPT) as span:
         answer = ""
@@ -170,6 +171,8 @@ async def one_run(model: str, tracer: Tracer) -> dict[str, Any]:
         }
         tags["run_id"] = uuid.uuid4().hex[:12]
         tags["prompt_version"] = PROMPT_VERSION
+        tags["temperature"] = TEMPERATURE
+        tags["max_output_tokens"] = MAX_TOKENS
         tags["commit"] = os.environ.get("DAMASCUS_COMMIT", "unknown")
         digests = os.environ.get("DAMASCUS_MODEL_DIGESTS", "").split(",")
         tags["model_digest"] = dict(d.split("=", 1) for d in digests if d).get(model, "unknown")
