@@ -10,8 +10,8 @@ Plan 1 Phase 1 (contracts and spikes). Each step's gate and answer are in [Plan 
 | --- | --- |
 | 1.1 contracts, 1.2 decision table | Approved; merged (PR #1) |
 | 1.5 ticket workflow | Merged (PR #2) |
-| 1.3 spikes | Run; in review (PR #3). OrbStack and Apple `container` untested |
-| 1.4 model shortlist | Waiting on your decision |
+| 1.3 spikes | Run; draft (PR #3). OrbStack and Apple `container` untested |
+| 1.4 model shortlist | `qwen3.6:latest` approved as the local model; hosted baseline open (T4) |
 
 ## How to use these plans
 
@@ -155,7 +155,7 @@ The picks below come from the [open source research](../research/open-source-lan
 | Offline optimiser | **GEPA / gskill** as the single optimiser for prompts and skills, trained on **SWE-smith** synthetic tasks, with mined PRs held out as the test set | Plan 4, after Gate 1 |
 | Injection classifiers | **Horizon-Labs guard** plus **Prompt Guard 2** (licence check needed). Drop ProtectAI v2 and PIGuard, which flag about 30% of tool outputs falsely. Classifiers are tripwires; the architecture is the defence | Plan 3 step 3.2, Plan 5 |
 | Ollama sometimes drops tool calls silently | Add a lost-call guard to the dev loop; consider vllm-metal for local serving | Plan 1 steps 1.3a and 2.4 |
-| Tracing | Use `set_trace_processors` (replace), not `add_trace_processor`, so nothing is sent to OpenAI | Plan 3 step 2.1 |
+| Tracing | Replace the SDK's processors, never only add to them, so nothing is sent to OpenAI. OpenInference replaces them and feeds a local MLflow debugging view (T13); the event writer is added beside it | Plan 3 step 2.1; decision T13 |
 
 ## Response to the blind-spot audit
 

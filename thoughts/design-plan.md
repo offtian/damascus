@@ -260,7 +260,7 @@ class Recall(Protocol):
 
 ```python
 from agents import (Agent, ModelSettings, OpenAIResponsesModel, RunConfig,
-                    RunContextWrapper, Runner, set_trace_processors)
+                    RunContextWrapper, Runner, add_trace_processor)
 from agents.tracing import Span, Trace, TracingProcessor
 from openai import AsyncOpenAI
 import structlog
@@ -311,7 +311,8 @@ async def run_turn(ctx: SessionCtx, prompt: str) -> object:
                                                  trace_include_sensitive_data=False))
 
 
-set_trace_processors([EventLogProcessor(sink=event_sink)])  # at process start
+# at process start, after OpenInference has replaced the SDK's own processor (decision T13)
+add_trace_processor(EventLogProcessor(sink=event_sink))
 ```
 
 Sketch only: `SessionCtx` is a frozen attrs object holding config, identity, the recall client and an `SQLAlchemySession` on Postgres; the end of a run is what enqueues the extraction job. Recall happens before the run, so injection adds one Postgres vector query per turn and no extra LLM call. If the event processor drops span content because sensitive data is off, capture tool arguments in a thin wrapper around each tool instead.

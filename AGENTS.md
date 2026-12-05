@@ -11,6 +11,7 @@ Plan steps carry gates. Do not write code for a step marked `[NEEDS APPROVAL]` u
 ## Commands
 
 ```sh
+just                                 # list the shortcuts: check, test, fix, build, up, mlflow
 uv sync                              # Python 3.13, deps from uv.lock
 git config core.hooksPath .githooks  # once per clone; pre-commit runs ruff format --check and ruff check
 uv run ruff check .
@@ -18,6 +19,9 @@ uv run ruff format --check .         # docs/ and thoughts/ are excluded on purpo
 uv run pyright                       # strict mode, covers src/ and tests/
 uv run pytest
 uv run pytest tests/test_x.py::test_name   # single test
+scripts/mlflow.sh                          # local trace viewer on http://127.0.0.1:5001
+spikes/box.sh <image> <command>            # any box run loads its spans while mlflow.sh is up
+just trace qwen3.6:latest 1                # shortcut for a traced spike run
 ```
 
 `tests/test_orchestrator.py` starts a local Temporal dev server, using the `temporal` CLI if it is on the PATH (`brew install temporal`) and downloading one otherwise. pytest imports from `src` through `pythonpath` in `pyproject.toml`. If `import damascus` fails outside pytest, macOS has marked the editable install's `.pth` file hidden, which Python 3.13 skips; `chflags -R nohidden .venv` clears it. A checkout inside an iCloud-synced folder is the suspected cause, and `UV_PROJECT_ENVIRONMENT` can place the virtualenv elsewhere.
@@ -26,7 +30,7 @@ If the shell has another project's virtualenv active, uv warns that `VIRTUAL_ENV
 
 ## Where things live
 
-- `docs/` holds only the two authoritative documents. `docs/prd.md` says what is being built and the success criteria. `docs/decisions.md` holds the critical decisions and the decision log (T1 to T12, cited by number across the plans). These win over anything in `thoughts/`.
+- `docs/` holds only the two authoritative documents. `docs/prd.md` says what is being built and the success criteria. `docs/decisions.md` holds the critical decisions and the decision log (T1 to T13, cited by number across the plans). These win over anything in `thoughts/`.
 - `thoughts/plans/` holds the step-by-step implementation plans: `00-overview.md` (run order, where each component runs, hosting options) and `01` to `05`, one per workstream.
 - `thoughts/design-plan.md` holds the reasoning and the sketches the plans call "the design doc": the learning loop, the Postgres data model, the `EventSink` and `Recall` protocols, and the Agents SDK wiring.
 - `thoughts/research/` holds two point-in-time reports kept as written (blind-spot audit, open-source landscape). Parts of them describe a dropped EKS/production direction.

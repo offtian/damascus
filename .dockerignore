@@ -1,0 +1,5 @@
+# Send the build only what the images copy.
+*
+!spikes
+!src
+**/__pycache__

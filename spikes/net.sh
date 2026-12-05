@@ -9,7 +9,7 @@ up)
     docker rm -f damascus-relay >/dev/null 2>&1 || true
     docker run -d --name damascus-relay -v "$PWD/relay.conf:/etc/nginx/conf.d/default.conf:ro" nginx:alpine >/dev/null
     docker network connect --alias relay damascus-box damascus-relay
-    docker build -q -t damascus-spike-box . >/dev/null
+    docker build -q --target box -t damascus-spike-box .. >/dev/null
     ;;
 down)
     docker rm -f damascus-relay >/dev/null 2>&1 || true
