@@ -1,0 +1,166 @@
+"""The front of the relay: the only thing a box can reach.
+
+Boxes send model calls here. A call is forwarded to LiteLLM only if it is a POST to one of
+the model routes, every top-level body field is on that route's list, every tool is a plain
+function tool, and none of the routing or credential fields LiteLLM honours is present.
+Anything else gets a 403 that names the reason. Only the Authorization and Content-Type
+headers are forwarded, so header-based LiteLLM overrides never arrive.
+
+Standard library only: this file is the whole relay-proxy image.
+
+    python relay.py                  # listen on :8080, forward to $UPSTREAM (http://litellm:4000)
+
+`mint_key` runs on the Mac and asks LiteLLM's admin port for a per-box virtual key.
+"""
+
+import http.client
+import json
+import os
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, cast
+from urllib.parse import urlsplit
+
+# Fields LiteLLM or the provider would accept that the clients we run actually send.
+# An allowlist, because LiteLLM forwards unmapped fields to the provider and several of its
+# own fields (api_base, user_config, metadata, ...) change routing, credentials or logging.
+ROUTES: dict[str, frozenset[str]] = {
+    "/v1/responses": frozenset(
+        {
+            "model",
+            "input",
+            "instructions",
+            "tools",
+            "tool_choice",
+            "parallel_tool_calls",
+            "temperature",
+            "top_p",
+            "max_output_tokens",
+            "reasoning",
+            "text",
+            "truncation",
+            "include",
+            "store",
+            "stream",
+            "previous_response_id",
+        }
+    ),
+    "/v1/chat/completions": frozenset(
+        {
+            "model",
+            "messages",
+            "tools",
+            "tool_choice",
+            "parallel_tool_calls",
+            "temperature",
+            "top_p",
+            "max_tokens",
+            "max_completion_tokens",
+            "stop",
+            "seed",
+            "n",
+            "response_format",
+            "reasoning_effort",
+            "stream",
+            "stream_options",
+        }
+    ),
+}
+MAX_BODY = 8 * 1024 * 1024
+
+
+def check(path: str, body: bytes) -> str | None:
+    """None if the request may be forwarded, else the reason it may not."""
+    allowed = ROUTES.get(path)
+    if allowed is None:
+        return f"route not allowed: {path}"
+    try:
+        request: object = json.loads(body)
+    except ValueError:
+        return "body is not JSON"
+    if not isinstance(request, dict):
+        return "body is not a JSON object"
+    fields = cast(dict[str, Any], request)
+    extra = sorted(set(fields) - allowed)
+    if extra:
+        return f"fields not allowed: {', '.join(extra)}"
+    tools: object = fields.get("tools", [])
+    if not isinstance(tools, list):
+        return "tools is not a list"
+    for tool in cast(list[object], tools):
+        if not isinstance(tool, dict) or cast(dict[str, Any], tool).get("type") != "function":
+            return "only function tools are allowed"
+    return None
+
+
+class Handler(BaseHTTPRequestHandler):
+    upstream = urlsplit(os.environ.get("UPSTREAM", "http://litellm:4000"))
+
+    def _refuse(self, code: int, reason: str) -> None:
+        payload = json.dumps({"error": {"message": f"relay: {reason}"}}).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_BODY:
+            return self._refuse(413, "body too large")
+        body = self.rfile.read(length)
+        path = self.path.split("?", 1)[0]
+        reason = check(path, body)
+        if reason:
+            self.log_message("refused %s", reason)
+            return self._refuse(403, reason)
+        headers = {"Content-Type": "application/json"}
+        if auth := self.headers.get("Authorization"):
+            headers["Authorization"] = auth
+        conn = http.client.HTTPConnection(
+            self.upstream.hostname or "litellm", self.upstream.port or 80, timeout=900
+        )
+        try:
+            conn.request("POST", path, body, headers)
+            reply = conn.getresponse()
+            self.send_response(reply.status)
+            for name in ("Content-Type", "Content-Length"):
+                if value := reply.getheader(name):
+                    self.send_header(name, value)
+            self.end_headers()
+            while chunk := reply.read1(65536):  # passes streamed replies through as they come
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except OSError as error:
+            self._refuse(502, f"upstream: {type(error).__name__}")
+        finally:
+            conn.close()
+
+    def do_GET(self) -> None:
+        self._refuse(403, "route not allowed")
+
+    do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = do_GET
+
+
+def mint_key(seconds: int, budget_usd: float, admin: str = "http://127.0.0.1:4000") -> str:
+    """A virtual key that expires after `seconds` and stops at `budget_usd` of spend."""
+    request = urllib.request.Request(
+        f"{admin}/key/generate",
+        data=json.dumps(
+            {
+                "duration": f"{seconds}s",
+                "max_budget": budget_usd,
+                "allowed_routes": ["llm_api_routes"],
+            }
+        ).encode(),
+        headers={
+            "Authorization": f"Bearer {os.environ['LITELLM_MASTER_KEY']}",
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=30) as reply:
+        return cast(dict[str, str], json.load(reply))["key"]
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()

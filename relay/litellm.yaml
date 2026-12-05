@@ -1,0 +1,31 @@
+# LiteLLM behind the relay's front proxy. Boxes never reach this directly.
+# Models use the openai/ prefix so /v1/responses passes through to Ollama's own endpoint
+# instead of being translated to Chat Completions.
+model_list:
+  - model_name: qwen3.6:latest
+    litellm_params:
+      model: openai/qwen3.6:latest
+      api_base: http://host.docker.internal:11434/v1
+      api_key: ollama
+    model_info:
+      supported_endpoints: ["/v1/chat/completions", "/v1/responses"]
+      supports_reasoning: true
+      supports_function_calling: true
+      input_cost_per_token: 0
+      output_cost_per_token: 0
+  # The local model with a notional price, so tests can check budget enforcement for free.
+  - model_name: budget-probe
+    litellm_params:
+      model: openai/qwen3.6:latest
+      api_base: http://host.docker.internal:11434/v1
+      api_key: ollama
+    model_info:
+      input_cost_per_token: 0.001
+      output_cost_per_token: 0.001
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  allow_client_side_credentials: false
+  disable_env_credential_login: true
+  store_prompts_in_spend_logs: false

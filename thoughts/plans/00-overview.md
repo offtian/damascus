@@ -14,6 +14,7 @@ Plan 1 Phase 1 (contracts and spikes). Each step's gate and answer are in [Plan 
 | 1.4 model shortlist | `qwen3.6:latest` approved as the local model; hosted baseline open (T4) |
 | Agent traces (T13) | Merged (PR #4) |
 | Plan 4 1.1 split date, test speed | Done: split 1 Jul 2026, suite 91 s in a box |
+| Plan 1 2.2 relay | Built: hardened LiteLLM behind an allowlisting front proxy; 10 of 10 tool-call runs valid through it |
 | Plan 4 1.2 eval set | `damascus.evalset` written; full run in progress |
 
 ## How to use these plans

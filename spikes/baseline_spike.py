@@ -23,7 +23,7 @@ def command(agent: str, model: str) -> tuple[list[str], dict[str, str]]:
     if agent == "mini":
         env = {
             "OPENAI_API_BASE": RELAY,
-            "OPENAI_API_KEY": "spike",
+            "OPENAI_API_KEY": os.environ["DAMASCUS_RELAY_KEY"],
             "MSWEA_CONFIGURED": "true",
             "MSWEA_SILENT_STARTUP": "1",
             "MSWEA_COST_TRACKING": "ignore_errors",

@@ -50,6 +50,11 @@ ENV PATH=/opt/venv/bin:$PATH PYTHONPATH=/repo/src
 USER box
 WORKDIR /repo
 
+# The relay's front proxy: one standard-library file.
+FROM python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS relay-proxy
+COPY src/damascus/relay.py /relay.py
+CMD ["python", "/relay.py"]
+
 # Box image for the spikes: everything is installed at build time; the box then runs offline.
 FROM python:3.13-slim AS box
 RUN pip install --no-cache-dir openai-agents==0.26.2 openinference-instrumentation-openai-agents==2.8.7 \
