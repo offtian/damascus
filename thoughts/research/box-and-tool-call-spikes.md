@@ -6,7 +6,7 @@ Run on 5 Dec 2026 on the M3 Max (64 GB). Scripts are in `spikes/`. This is a poi
 
 | Spike | Result |
 | --- | --- |
-| 1.3a Agents SDK + Ollama tool calls, from a box through the relay | **Passes for `qwen3.6:latest`** (10 of 10 runs, valid tool calls only). Qwen3-Coder-30B and Devstral 24B not yet run: still downloading |
+| 1.3a Agents SDK + Ollama tool calls, from a box through the relay | **Passes for `qwen3.6:latest`** (10 of 10 runs, valid tool calls only). Qwen3-Coder-30B and Devstral 24B not yet run: not downloaded |
 | 1.3b Baseline agents with only the relay reachable | **Not run** |
 | 1.3c Local box runtime | **Docker Desktop passes** the network criteria. OrbStack and Apple `container` not installed, so not tested. Docker file sharing is still at its default and needs changing by hand |
 
@@ -58,6 +58,6 @@ Findings:
 
 ## Still to do
 
-- Run 1.3a for Qwen3-Coder-30B and Devstral 24B once they finish downloading.
+- Run 1.3a for Qwen3-Coder-30B and Devstral 24B once they are downloaded.
 - Run 1.3b, or record why it cannot run.
 - Step 1.4 (model shortlist) needs your decision once the table above is complete.
