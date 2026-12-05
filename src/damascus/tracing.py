@@ -69,11 +69,10 @@ def _messages(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             call = {"id": item["call_id"], "type": "function", "function": function}
             reply.setdefault("tool_calls", []).append(call)
             continue
-        if kind == "reasoning":
-            text = f"[reasoning] {_text(item.get('summary'))}"
-        else:
-            text = _text(item.get("content"))
-        reply["content"] = "\n\n".join(part for part in (reply["content"], text) if part)
+        # MLflow folds reasoning away in its own box when it has its own field.
+        field = "reasoning" if kind == "reasoning" else "content"
+        text = _text(item.get("summary" if kind == "reasoning" else "content"))
+        reply[field] = "\n\n".join(part for part in (reply.get(field), text) if part)
     return messages
 
 

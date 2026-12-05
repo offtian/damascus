@@ -180,3 +180,13 @@ def test_multi_line_tool_text_keeps_its_lines() -> None:
     text = "a\n```\nb\n"
     assert tracing._fenced(text) == "````\na\n```\nb\n````"  # pyright: ignore[reportPrivateUsage]
     assert tracing._fenced("written") == "written"  # pyright: ignore[reportPrivateUsage]
+
+
+def test_reasoning_is_kept_apart_from_the_reply() -> None:
+    items: list[dict[str, Any]] = [
+        {"type": "reasoning", "summary": [{"type": "summary_text", "text": "think"}]},
+        {"type": "message", "role": "assistant", "content": [{"text": "say"}]},
+    ]
+    assert tracing._messages(items) == [  # pyright: ignore[reportPrivateUsage]
+        {"role": "assistant", "content": "say", "reasoning": "think"}
+    ]
