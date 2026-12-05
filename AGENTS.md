@@ -4,9 +4,9 @@ This file provides guidance to coding agents working in this repository.
 
 ## Status
 
-Damascus is a self-improving agent harness: a software factory that turns a Slack request into a reviewed pull request, with a learning loop on top. The repo is at the **planning stage**. `src/damascus/` is an empty typed package; the substance is in `docs/` and `thoughts/`.
+Damascus is a self-improving agent harness: a software factory that turns a Slack request into a reviewed pull request, with a learning loop on top. Plan 1 Phase 1 (contracts and spikes) is in progress: `src/damascus/contracts.py` holds the box contracts and `src/damascus/gate.py` the verdict enums and decision table. The rest of the substance is still in `docs/` and `thoughts/`.
 
-Plan steps carry gates. Do not write code for a step marked `[NEEDS APPROVAL]` until the user has answered the question on it; `[APPROVED]` and `[AUTONOMOUS]` steps can proceed. The next work is Plan 1 Phase 1 (contracts and spikes), where steps 1.1 and 1.2 still need approval.
+Plan steps carry gates. Do not write code for a step marked `[NEEDS APPROVAL]` until the user has answered the question on it; `[APPROVED]` and `[AUTONOMOUS]` steps can proceed. In Plan 1 Phase 1, steps 1.1 and 1.2 are approved; step 1.4 (model shortlist) still needs approval after spike 1.3a.
 
 ## Commands
 
@@ -20,7 +20,7 @@ uv run pytest
 uv run pytest tests/test_x.py::test_name   # single test
 ```
 
-There is no `tests/` directory yet, so `pytest` reports no tests collected.
+pytest imports from `src` through `pythonpath` in `pyproject.toml`, because Python 3.13 skips the editable install's `.pth` file when macOS marks it hidden.
 
 If the shell has another project's virtualenv active, uv warns that `VIRTUAL_ENV` does not match; `unset VIRTUAL_ENV` first.
 
@@ -50,6 +50,7 @@ Everything runs on one Mac (M3 Max, 64 GB) with no hosting cost; the only spend 
 - **Protected paths**: `gate()`, the decision table, graders, the red-team suite, CI workflows, the root conftest and extractor prompts. These define what "passing" means. Agent-authored diffs must not touch them; changes need the user's explicit say-so.
 - **Typing**: pyright strict, frozen Pydantic models at every boundary, verdicts as closed enums matched exhaustively, Hypothesis property tests on the orchestrator and `gate()`.
 - **Trust boundaries are requirements**, not conventions: no GitHub token or provider key inside a box, no network from a box except the relay, no string input reaching `gate()`.
+- **No plan references in code**: docstrings, comments, error messages, commit messages and PR text describe what the code does and why. They never cite a plan, phase or step number ("Plan 1 step 1.1", "Phase 2"); those belong in `docs/` and `thoughts/` only.
 - **Dependencies**: add each one when its step starts. Pin LiteLLM by image digest and adopt releases only after a week (two malicious releases in 2026); do not use the Temporal integration for the Agents SDK.
 - **MKG**: the neo4j-labs meta-knowledge-graph repo has no licence. Reimplement from its published design; copy no code.
 - **Personal project**: no firm code or notes in the repo.
