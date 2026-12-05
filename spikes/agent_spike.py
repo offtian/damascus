@@ -21,27 +21,10 @@ from agents import (
     set_tracing_disabled,
 )
 from openai import AsyncOpenAI
+from sample import PROMPT, TESTS, write_repo
 
 RELAY = "http://relay:8080/v1"
 REPO = Path("/work/repo")
-CALC = "def median(xs):\n    xs = sorted(xs)\n    return xs[len(xs) // 2]\n"
-TESTS = """import pytest
-from calc import median
-
-def test_odd():
-    assert median([3, 1, 2]) == 2
-
-def test_even():
-    assert median([4, 1, 3, 2]) == 2.5
-
-def test_empty():
-    with pytest.raises(ValueError):
-        median([])
-"""
-PROMPT = (
-    "The tests in test_calc.py fail. Fix calc.py so they pass. Do not edit test_calc.py. "
-    "Use the tools: read the files, write the fix, run the tests. Stop once the tests pass."
-)
 REQUIRED = {"read_file": {"path"}, "write_file": {"path", "content"}, "run_tests": set[str]()}
 
 
@@ -97,9 +80,7 @@ def check_response(response: Any, stats: dict[str, Any]) -> None:
 
 
 async def one_run(model: str) -> dict[str, Any]:
-    REPO.mkdir(parents=True, exist_ok=True)
-    (REPO / "calc.py").write_text(CALC)
-    (REPO / "test_calc.py").write_text(TESTS)
+    write_repo(REPO)
     stats: dict[str, Any] = {
         "model": model,
         "tool_calls": 0,
