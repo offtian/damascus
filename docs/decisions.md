@@ -15,7 +15,7 @@ The critical decisions behind Damascus and the questions still open. This file w
 
 These apply to every plan and are not re-argued in them.
 
-- **Agent loop on OpenAI Agents SDK, Chat Completions path.** You want open-weights models (Ollama) in the loop; this SDK treats any OpenAI-compatible endpoint as first class.
+- **Agent loop on OpenAI Agents SDK, Responses path** (`OpenAIResponsesModel`). You want open-weights models (Ollama) in the loop; Ollama serves the Responses API, so local and hosted models can share one code path. Ollama reports a reply cut off by the output limit as completed, so the loop detects truncation from the output token count.
 - **Python throughout**, with pyright strict, frozen models, closed-enum verdicts and Hypothesis tests on the orchestrator and gate(). One language keeps the ML, eval and agent code in one toolchain.
 - **Models:** open weights via Ollama in dev; a hosted model is allowed for coding steps, at least as an eval baseline.
 - **Baseline arms:** mini-swe-agent (main, works with any model), OpenHands CLI (strong scaffold) and Codex CLI (hosted models only) run in the evals through Inspect AI + inspect\_swe, so Damascus has to beat something real.

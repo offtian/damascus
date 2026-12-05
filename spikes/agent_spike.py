@@ -15,7 +15,7 @@ from typing import Any
 from agents import (
     Agent,
     ModelSettings,
-    OpenAIChatCompletionsModel,
+    OpenAIResponsesModel,
     Runner,
     function_tool,
     set_tracing_disabled,
@@ -25,6 +25,7 @@ from sample import PROMPT, TESTS, write_repo
 
 RELAY = "http://relay:8080/v1"
 REPO = Path("/work/repo")
+MAX_TOKENS = 4096
 REQUIRED = {"read_file": {"path"}, "write_file": {"path", "content"}, "run_tests": set[str]()}
 
 
@@ -59,24 +60,32 @@ def run_tests() -> str:
     return pytest_run()[1]
 
 
+def is_truncated(response: Any, cap: int) -> bool:
+    """Ollama reports a cut-off response as completed, so the token count is the only sign."""
+    used = response.usage.output_tokens if response.usage else 0
+    return response.status == "incomplete" or used >= cap
+
+
 def check_response(response: Any, stats: dict[str, Any]) -> None:
-    """Count valid, invalid and lost tool calls in one Chat Completions response."""
-    choice = response.choices[0]
-    stats["finish_reasons"].append(choice.finish_reason)
-    stats["output_tokens"] += response.usage.completion_tokens if response.usage else 0
-    calls = choice.message.tool_calls or []
+    """Count valid, invalid, lost and truncated tool calls in one response."""
+    stats["output_tokens"] += response.usage.output_tokens if response.usage else 0
+    stats["truncated"] += is_truncated(response, MAX_TOKENS)
+    calls = [item for item in response.output if item.type == "function_call"]
     for call in calls:
         stats["tool_calls"] += 1
         try:
-            args = json.loads(call.function.arguments)
-            ok = isinstance(args, dict) and REQUIRED[call.function.name] <= args.keys()
+            args = json.loads(call.arguments)
+            ok = isinstance(args, dict) and REQUIRED[call.name] <= args.keys()
         except (json.JSONDecodeError, KeyError):
             ok = False
         stats["invalid"] += not ok
-    text = choice.message.content or ""
+    text = response.output_text
+    if not stats["tool_calls"]:
+        stats["no_call_text"] = text[-300:]
     # A turn that announces a tool call in prose but returns none: Ollama dropped it.
     if not calls and ("<tool_call>" in text or any(f'"{name}"' in text for name in REQUIRED)):
         stats["lost"] += 1
+        stats["lost_text"] = text[-300:]
 
 
 async def one_run(model: str) -> dict[str, Any]:
@@ -88,11 +97,11 @@ async def one_run(model: str) -> dict[str, Any]:
         "lost": 0,
         "output_tokens": 0,
         "model_seconds": 0.0,
-        "finish_reasons": [],
+        "truncated": 0,
         "error": None,
     }
     client = AsyncOpenAI(base_url=RELAY, api_key="spike", timeout=600)
-    create = client.chat.completions.create
+    create = client.responses.create
 
     async def recording_create(*args: Any, **kwargs: Any) -> Any:
         started = time.monotonic()
@@ -101,13 +110,13 @@ async def one_run(model: str) -> dict[str, Any]:
         check_response(response, stats)
         return response
 
-    client.chat.completions.create = recording_create  # type: ignore[method-assign]
+    client.responses.create = recording_create  # type: ignore[method-assign]
     agent = Agent(
         name="dev",
         instructions="You are a careful software engineer working in a small Python repository.",
         tools=[read_file, write_file, run_tests],
-        model=OpenAIChatCompletionsModel(model=model, openai_client=client),
-        model_settings=ModelSettings(max_tokens=4096),
+        model=OpenAIResponsesModel(model=model, openai_client=client),
+        model_settings=ModelSettings(max_tokens=MAX_TOKENS),
     )
     started = time.monotonic()
     try:
@@ -129,50 +138,47 @@ async def one_run(model: str) -> dict[str, Any]:
 
 
 async def truncation_probe(model: str) -> dict[str, Any]:
-    """Force a tool call to be cut off by max_tokens, streamed, and report what comes back."""
+    """Force a tool call to be cut off by the output cap, streamed, and report what comes back."""
     client = AsyncOpenAI(base_url=RELAY, api_key="spike", timeout=600)
-    tool = {
-        "type": "function",
-        "function": {
-            "name": "write_file",
-            "description": "Overwrite a file with new content.",
-            "parameters": {
-                "type": "object",
-                "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
-                "required": ["path", "content"],
-            },
-        },
-    }
-    stream = await client.chat.completions.create(
+    cap = 60
+    stream = await client.responses.create(
         model=model,
-        messages=[
-            {"role": "user", "content": "Call write_file to write a 300-line Python file big.py."}
+        input="Call write_file to write a 300-line Python file big.py.",
+        tools=[
+            {
+                "type": "function",
+                "name": "write_file",
+                "description": "Overwrite a file with new content.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                    "required": ["path", "content"],
+                },
+                "strict": False,
+            }
         ],
-        tools=[tool],  # type: ignore[list-item]
-        max_tokens=60,
+        max_output_tokens=cap,
         stream=True,
-        extra_body={"reasoning_effort": "none"},  # else thinking uses up the cap
+        extra_body={"reasoning": {"effort": "none"}},  # else thinking uses up the cap
     )
-    finish, arguments, saw_call = None, "", False
-    async for chunk in stream:
-        if not chunk.choices:
-            continue
-        choice = chunk.choices[0]
-        finish = choice.finish_reason or finish
-        for call in choice.delta.tool_calls or []:
-            saw_call = True
-            arguments += (call.function.arguments if call.function else "") or ""
+    final: Any = None
+    async for event in stream:
+        if event.type in ("response.completed", "response.incomplete", "response.failed"):
+            final = event.response
+    calls = [item for item in final.output if item.type == "function_call"]
     try:
-        json.loads(arguments)
-        parses = True
+        parses = all(isinstance(json.loads(call.arguments), dict) for call in calls)
     except json.JSONDecodeError:
         parses = False
     return {
         "model": model,
         "probe": "truncation",
-        "finish_reason": finish,
-        "tool_call_emitted": saw_call,
-        "arguments_parse": parses,
+        "status": final.status,
+        "incomplete_details": str(final.incomplete_details),
+        "output_tokens": final.usage.output_tokens if final.usage else None,
+        "tool_call_emitted": bool(calls),
+        "arguments_parse": parses if calls else None,
+        "detected": is_truncated(final, cap),
     }
 
 
