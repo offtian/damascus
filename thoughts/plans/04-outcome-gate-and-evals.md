@@ -25,7 +25,7 @@ Decided after the blind-spot audit:
 
 ## Key unresolved issues
 
-- **Hosted baseline model and monthly token budget** \[TBC\] (decision T4) · the only spend: Phase 0, the hosted arm and the Codex arm · recommended default: Claude Sonnet 5.5, capped at $50 a month · you. Phase 0 cannot run until this is settled.
+- **Hosted baseline model and monthly token budget:** Claude Sonnet 5.5, capped at $50 a month (decision T4, decided under delegation, 5 Dec). No hosted call until you add a provider key and a cost estimate from local pilot runs is written down.
 
 ## Local eval schedule
 
@@ -47,7 +47,7 @@ So all-local is workable: Phase 0 takes one or two evenings, and a full Gate 1 s
 
 | # | Step | Gate | Goal | I/O | Risks | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- | --- |
-| 0.1 | Approve the pre-experiment and its spend | \[APPROVED\] The experiment itself (5 Dec). \[NEEDS APPROVAL\] Its token budget (decision T4) | Test the riskiest assumption first (audit H1) | In: seed repo, mini-swe-agent, token cost estimate. Out: go/no-go on the spend | Delays factory work by a week | Cost estimate shown before running |
+| 0.1 | Approve the pre-experiment and its spend | \[APPROVED\] The experiment itself (5 Dec). \[APPROVED\] Its token budget: $50 a month (T4, decided under delegation, 5 Dec) | Test the riskiest assumption first (audit H1) | In: seed repo, mini-swe-agent, token cost estimate. Out: go/no-go on the spend | Delays factory work by a week | Cost estimate shown before running |
 | 0.2 | Build a curated memory file from older PRs | \[AUTONOMOUS\] **Drafted:** `evals/memory/openai-agents-python.md`, about 1,500 tokens (characters / 4), 61 cited PRs, all checked against the history before 1 Jul 2026. Awaiting your review. mini-swe-agent does not load `AGENTS.md`, so the memory arm gets the file in its prompt and both arms get the same checkout | An AGENTS.md-style file of conventions and pitfalls drawn only from PRs merged before the test window | In: seed repo history before the split date. Out: memory file, under 2,000 tokens | Leaks answers from the test window | Every line cites a PR merged before the split date |
 | 0.3 | Run mini-swe-agent with and without the file | \[AUTONOMOUS\] | Paired comparison on the newer tasks from step 1.2 | In: 30 to 50 tasks, local boxes on the Mac. Out: per-task solved / unsolved, both conditions | Too few tasks to see anything but a large effect | Same tasks, same model snapshot, same budget caps in both conditions |
 | 0.4 | Decide | \[NEEDS APPROVAL\] Given the paired result, continue the learning loop as planned, re-scope it (for example, wrap an existing coding agent and put the effort into memory), or stop? | Avoid building a factory for a loop that cannot help | In: 0.3 results. Out: decision logged | A null result on a small suite is weak evidence | Decision recorded with the confidence interval it rests on |
