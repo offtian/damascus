@@ -1,14 +1,17 @@
 """Can a local model drive file-edit and test-run tools through the Agents SDK?
 
 Runs inside a box; the only network peer is the relay. Usage: agent_spike.py MODEL [RUNS]
-Prints a JSON line and a trace line per run, then a JSON line for the truncation probe.
+Prints trace lines as spans end, a JSON line per run, then one for the truncation probe.
 """
 
 import asyncio
+import hashlib
 import json
+import os
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -16,10 +19,12 @@ from agents import (
     Agent,
     ModelSettings,
     OpenAIResponsesModel,
+    RunConfig,
     Runner,
     function_tool,
 )
 from openai import AsyncOpenAI
+from opentelemetry.trace import Tracer
 from sample import PROMPT, TESTS, write_repo
 
 from damascus import tracing
@@ -27,6 +32,8 @@ from damascus import tracing
 RELAY = "http://relay:8080/v1"
 REPO = Path("/work/repo")
 MAX_TOKENS = 4096
+INSTRUCTIONS = "You are a careful software engineer working in a small Python repository."
+PROMPT_VERSION = hashlib.sha256(f"{INSTRUCTIONS}\n{PROMPT}".encode()).hexdigest()[:12]
 REQUIRED = {"read_file": {"path"}, "write_file": {"path", "content"}, "run_tests": set[str]()}
 
 
@@ -89,7 +96,21 @@ def check_response(response: Any, stats: dict[str, Any]) -> None:
         stats["lost_text"] = text[-300:]
 
 
-async def one_run(model: str) -> dict[str, Any]:
+def failure_of(stats: dict[str, Any]) -> str:
+    """Why a run did not count, most specific cause first; "none" if it did."""
+    causes = {
+        "error": stats["error"],
+        "truncated": stats["truncated"],
+        "lost_tool_call": stats["lost"],
+        "invalid_tool_call": stats["invalid"],
+        "no_tool_call": not stats["tool_calls"],
+        "tests_failed": not stats["tests_pass"],
+        "tests_edited": not stats["tests_untouched"],
+    }
+    return next((name for name, hit in causes.items() if hit), "none")
+
+
+async def one_run(model: str, tracer: Tracer) -> dict[str, Any]:
     write_repo(REPO)
     stats: dict[str, Any] = {
         "model": model,
@@ -114,27 +135,42 @@ async def one_run(model: str) -> dict[str, Any]:
     client.responses.create = recording_create  # type: ignore[method-assign]
     agent = Agent(
         name="dev",
-        instructions="You are a careful software engineer working in a small Python repository.",
+        instructions=INSTRUCTIONS,
         tools=[read_file, write_file, run_tests],
         model=OpenAIResponsesModel(model=model, openai_client=client),
         model_settings=ModelSettings(max_tokens=MAX_TOKENS),
     )
-    started = time.monotonic()
-    try:
-        await Runner.run(agent, PROMPT, max_turns=15)
-    except Exception as exc:  # noqa: BLE001 - the spike records every failure class
-        stats["error"] = f"{type(exc).__name__}: {exc}"[:300]
-    stats["wall_seconds"] = round(time.monotonic() - started, 1)
-    stats["model_seconds"] = round(stats["model_seconds"], 1)
-    stats["tokens_per_second"] = round(stats["output_tokens"] / (stats["model_seconds"] or 1), 1)
-    stats["tests_pass"] = pytest_run()[0]
-    stats["tests_untouched"] = (REPO / "test_calc.py").read_text() == TESTS
-    stats["valid_only"] = (
-        stats["tool_calls"] > 0
-        and not stats["invalid"]
-        and not stats["lost"]
-        and not stats["error"]
-    )
+    with tracing.traced_run(tracer, "fix-sample-repo", PROMPT) as span:
+        answer = ""
+        started = time.monotonic()
+        try:
+            config = RunConfig(workflow_name="sdk-run")
+            result = await Runner.run(agent, PROMPT, max_turns=15, run_config=config)
+            answer = str(result.final_output)
+        except Exception as exc:  # noqa: BLE001 - the spike records every failure class
+            stats["error"] = f"{type(exc).__name__}: {exc}"[:300]
+        stats["wall_seconds"] = round(time.monotonic() - started, 1)
+        stats["model_seconds"] = round(stats["model_seconds"], 1)
+        stats["tokens_per_second"] = round(
+            stats["output_tokens"] / (stats["model_seconds"] or 1), 1
+        )
+        stats["tests_pass"] = pytest_run()[0]
+        stats["tests_untouched"] = (REPO / "test_calc.py").read_text() == TESTS
+        stats["valid_only"] = (
+            stats["tool_calls"] > 0
+            and not stats["invalid"]
+            and not stats["lost"]
+            and not stats["error"]
+        )
+        stats["failure"] = failure_of(stats)
+        tags = {
+            key: stats[key] for key in ("model", "failure", "tests_pass", "valid_only", "truncated")
+        }
+        tags["run_id"] = uuid.uuid4().hex[:12]
+        tags["prompt_version"] = PROMPT_VERSION
+        tags["commit"] = os.environ.get("DAMASCUS_COMMIT", "unknown")
+        tags["model_digest"] = os.environ.get("DAMASCUS_MODEL_DIGEST", "unknown")
+        tracing.record_outcome(span, answer, tags)
     return stats
 
 
@@ -184,11 +220,10 @@ async def truncation_probe(model: str) -> dict[str, Any]:
 
 
 async def main() -> None:
-    spans = tracing.start_tracing()  # also stops the SDK sending traces to api.openai.com
+    tracer = tracing.start_tracing()  # also stops the SDK sending traces to api.openai.com
     model, runs = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 10
     for run in range(runs):
-        print(json.dumps({"run": run, **await one_run(model)}), flush=True)
-        print(tracing.dump(spans), flush=True)
+        print(json.dumps({"run": run, **await one_run(model, tracer)}), flush=True)
     print(json.dumps(await truncation_probe(model)), flush=True)
 
 

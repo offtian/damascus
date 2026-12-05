@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import io
 import json
 import threading
 from collections.abc import Callable, Generator
@@ -11,6 +12,8 @@ from agents import Agent, OpenAIResponsesModel, Runner, function_tool
 from agents.tracing import get_trace_provider
 from openai import AsyncOpenAI
 from openinference.instrumentation.openai_agents import OpenAIAgentsInstrumentor
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+from opentelemetry.proto.trace.v1.trace_pb2 import Span
 
 from damascus import tracing
 
@@ -82,8 +85,19 @@ def ping() -> str:
     return "pong"
 
 
+def decode(line: str) -> Span:
+    request = ExportTraceServiceRequest()
+    request.ParseFromString(base64.b64decode(line.removeprefix(tracing.PREFIX)))
+    return request.resource_spans[0].scope_spans[0].spans[0]
+
+
+def attributes(span: Span) -> dict[str, str | int]:
+    return {a.key: a.value.string_value or a.value.int_value for a in span.attributes}
+
+
 def test_a_run_is_traced_only_locally_and_its_spans_reach_the_server() -> None:
-    spans = tracing.start_tracing()
+    out = io.StringIO()
+    tracer = tracing.start_tracing(out)
     try:
         provider: Any = get_trace_provider()
         names = [type(p).__name__ for p in provider._multi_processor._processors]
@@ -92,17 +106,27 @@ def test_a_run_is_traced_only_locally_and_its_spans_reach_the_server() -> None:
         with serve(model_reply) as url:
             client = AsyncOpenAI(base_url=url, api_key="test")
             model = OpenAIResponsesModel(model="m", openai_client=client)
-            asyncio.run(Runner.run(Agent(name="dev", tools=[ping], model=model), "go"))
-
-        finished = spans.get_finished_spans()
-        by_kind = {(s.attributes or {})["openinference.span.kind"]: s for s in finished}
-        assert {"AGENT", "LLM", "TOOL"} <= by_kind.keys()
-        assert (by_kind["LLM"].attributes or {})["llm.token_count.total"] == 5
-        assert (by_kind["TOOL"].attributes or {})["output.value"] == "pong"
-        line = tracing.dump(spans)
-        assert not spans.get_finished_spans()
+            agent = Agent(name="dev", tools=[ping], model=model)
+            with tracing.traced_run(tracer, "task", "go") as run:
+                asyncio.run(Runner.run(agent, "go"))
+                # Spans are already out before the run is over.
+                assert out.getvalue().count(tracing.PREFIX) >= 4
+                tracing.record_outcome(run, "done", {"failure": "none", "tests_pass": True})
     finally:
         OpenAIAgentsInstrumentor().uninstrument()
+
+    lines = out.getvalue().splitlines()
+    spans = [decode(line) for line in lines]
+    by_kind = {attributes(s)["openinference.span.kind"]: attributes(s) for s in spans}
+    assert by_kind["LLM"]["llm.token_count.total"] == 5
+    assert by_kind["TOOL"]["output.value"] == "pong"
+    assert not [key for key in by_kind["LLM"] if key.startswith("llm.input_messages")]
+    root = spans[-1]
+    assert not root.parent_span_id
+    assert {s.trace_id for s in spans} == {root.trace_id}
+    assert attributes(root)["input.value"] == "go"
+    assert attributes(root)["output.value"] == "done"
+    assert attributes(root)["mlflow.traceTag.tests_pass"] == "True"
 
     received: list[tuple[dict[str, str], bytes]] = []
 
@@ -110,9 +134,10 @@ def test_a_run_is_traced_only_locally_and_its_spans_reach_the_server() -> None:
         received.append((headers, body))
         return b""
 
+    cut_off = lines[0][:-3]
     with serve(collect) as url:
-        assert tracing.upload(["a log line\n", line + "\n"], url, "7") == 1
+        assert tracing.upload(["a log line\n", lines[0] + "\n", cut_off], url, "7") == (1, 1)
     headers, body = received[0]
     assert headers["path"] == "/v1/traces"
     assert headers["X-Mlflow-Experiment-Id"] == "7"
-    assert body == base64.b64decode(line.removeprefix(tracing.PREFIX))
+    assert body == base64.b64decode(lines[0].removeprefix(tracing.PREFIX))
