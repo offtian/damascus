@@ -1,0 +1,243 @@
+"""Runs the ticket workflow on a real local Temporal dev server."""
+
+import asyncio
+import shutil
+from collections import Counter
+from collections.abc import Callable, Sequence
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from temporalio import activity
+from temporalio.client import Client
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+
+from damascus.contracts import (
+    BoxResult,
+    BoxStatus,
+    Budget,
+    RecallPackage,
+    TestReport,
+    Ticket,
+    WorkPackage,
+)
+from damascus.gate import TestOutcome, Verdict
+from damascus.orchestrator import (
+    TASK_QUEUE,
+    TicketOutcome,
+    TicketWorkflow,
+    check_protected_paths,
+    workflow_id,
+)
+
+
+def edit(path: str) -> str:
+    return f"--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-a\n+b\n"
+
+
+def rename(old: str, new: str) -> str:
+    return (
+        f"diff --git a/{old} b/{new}\nsimilarity index 100%\nrename from {old}\nrename to {new}\n"
+    )
+
+
+GATE = "src/damascus/gate.py"
+PR_URL = "https://example.invalid/pr/1"
+
+
+def package() -> WorkPackage:
+    return WorkPackage(
+        ticket=Ticket(
+            ticket_id=uuid4(),
+            spec_revision=1,
+            repo="offtian/damascus",
+            base_commit="0" * 40,
+            spec="add a thing",
+            acceptance_tests=("tests/test_thing.py::test_thing",),
+            file_scope=("src/**",),
+        ),
+        budget=Budget(max_turns=10, max_tokens=1000, max_minutes=60),
+        recall=RecallPackage(),
+    )
+
+
+class Fakes:
+    """Activity fakes that count calls, so a duplicate box or PR is visible."""
+
+    def __init__(
+        self,
+        *,
+        status: BoxStatus = BoxStatus.COMPLETED,
+        patch: str = edit("src/x.py"),
+        review: Verdict = Verdict.APPROVE,
+        tests: TestOutcome = TestOutcome.PASS,
+    ) -> None:
+        self.calls: Counter[str] = Counter()
+        self.pr_opened = asyncio.Event()
+        self._status, self._patch, self._review, self._tests = status, patch, review, tests
+
+    def activities(self) -> Sequence[Callable[..., Any]]:
+        @activity.defn
+        async def build_image(ticket: Ticket) -> str:
+            self.calls["build_image"] += 1
+            return "image:1"
+
+        @activity.defn
+        async def run_dev_box(package: WorkPackage, image: str) -> BoxResult:
+            self.calls["run_dev_box"] += 1
+            return BoxResult(
+                ticket_id=package.ticket.ticket_id,
+                spec_revision=package.ticket.spec_revision,
+                status=self._status,
+                patch=self._patch,
+                test_patch="",
+                tests=TestReport(passed=1, failed=0, errors=0),
+                turns_used=1,
+                tokens_used=1,
+            )
+
+        @activity.defn
+        async def run_review_box(ticket: Ticket, result: BoxResult, image: str) -> Verdict:
+            self.calls["run_review_box"] += 1
+            return self._review
+
+        @activity.defn
+        async def run_gate_tests(ticket: Ticket, result: BoxResult, image: str) -> TestOutcome:
+            self.calls["run_gate_tests"] += 1
+            return self._tests
+
+        @activity.defn
+        async def open_pr(ticket: Ticket, result: BoxResult) -> str:
+            self.calls["open_pr"] += 1
+            self.pr_opened.set()
+            return PR_URL
+
+        return [
+            build_image,
+            run_dev_box,
+            check_protected_paths,
+            run_review_box,
+            run_gate_tests,
+            open_pr,
+        ]
+
+
+def worker(client: Client, fakes: Fakes) -> Worker:
+    return Worker(
+        client, task_queue=TASK_QUEUE, workflows=[TicketWorkflow], activities=fakes.activities()
+    )
+
+
+async def dev_server() -> WorkflowEnvironment:
+    return await WorkflowEnvironment.start_local(  # pyright: ignore[reportUnknownMemberType]
+        data_converter=pydantic_data_converter,
+        dev_server_existing_path=shutil.which("temporal"),  # None downloads one
+    )
+
+
+async def run_to_end(fakes: Fakes) -> TicketOutcome:
+    async with await dev_server() as env, worker(env.client, fakes):
+        pkg = package()
+        return await env.client.execute_workflow(
+            TicketWorkflow.run, pkg, id=workflow_id(pkg.ticket), task_queue=TASK_QUEUE
+        )
+
+
+def test_restart_resumes_without_duplicate_box_or_pr() -> None:
+    async def scenario() -> None:
+        fakes = Fakes()
+        async with await dev_server() as env:
+            pkg = package()
+            async with worker(env.client, fakes):
+                handle = await env.client.start_workflow(
+                    TicketWorkflow.run, pkg, id=workflow_id(pkg.ticket), task_queue=TASK_QUEUE
+                )
+                await asyncio.wait_for(fakes.pr_opened.wait(), timeout=30)
+            # The orchestrator is gone, mid-ticket, waiting for the merge. Start a new one.
+            async with worker(env.client, fakes):
+                await handle.signal(TicketWorkflow.merged, PR_URL)
+                assert await handle.result() is TicketOutcome.MERGED
+        assert fakes.calls == dict.fromkeys(
+            ["build_image", "run_dev_box", "run_review_box", "run_gate_tests", "open_pr"], 1
+        )
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("fakes", "outcome"),
+    [
+        (Fakes(review=Verdict.SEND_BACK), TicketOutcome.SENT_BACK),
+        (Fakes(tests=TestOutcome.FAIL), TicketOutcome.SENT_BACK),
+        (Fakes(status=BoxStatus.BUDGET_EXHAUSTED), TicketOutcome.ABORTED),
+    ],
+)
+def test_no_pr_unless_gate_passes(fakes: Fakes, outcome: TicketOutcome) -> None:
+    assert asyncio.run(run_to_end(fakes)) is outcome
+    assert fakes.calls["open_pr"] == 0
+
+
+def test_protected_patch_aborts_before_any_other_box_runs() -> None:
+    fakes = Fakes(patch=edit(GATE))
+    assert asyncio.run(run_to_end(fakes)) is TicketOutcome.ABORTED
+    assert fakes.calls == {"build_image": 1, "run_dev_box": 1}
+
+
+def test_only_the_opened_pr_completes_the_ticket() -> None:
+    async def scenario() -> None:
+        fakes = Fakes()
+        async with await dev_server() as env:
+            pkg = package()
+            handle = await env.client.start_workflow(
+                TicketWorkflow.run, pkg, id=workflow_id(pkg.ticket), task_queue=TASK_QUEUE
+            )
+            await handle.signal(TicketWorkflow.merged, "https://example.invalid/pr/999")
+            async with worker(env.client, fakes):
+                await asyncio.wait_for(fakes.pr_opened.wait(), timeout=30)
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(handle.result(), timeout=2)
+                await handle.signal(TicketWorkflow.merged, PR_URL)
+                assert await handle.result() is TicketOutcome.MERGED
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("patch", "protected"),
+    [
+        (edit(GATE), True),
+        (edit("../damascus/" + GATE), True),
+        (edit("/" + GATE), True),
+        (edit("src/damascus/GATE.py"), True),
+        (edit("src//damascus/./gate.py"), True),
+        (edit("src/damascus/x/../gate.py"), True),
+        (
+            '--- "a/src/damascus/g\\141te.py"\n+++ "b/src/damascus/g\\141te.py"\n@@ -1 +1 @@\n-a\n+b\n',
+            True,
+        ),
+        (rename(GATE, "src/damascus/moved.py"), True),
+        (rename("src/damascus/other.py", GATE), True),
+        (f"--- a/{GATE}\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n", True),
+        (edit(".github/workflows/ci.yml"), True),
+        (edit(".github"), True),
+        (edit("tests/conftest.py"), True),
+        ("not a patch", True),
+        ("", False),
+        (edit("src/damascus/contracts.py"), False),
+        (edit("docs/gate.py"), False),
+    ],
+)
+def test_check_protected_paths(patch: str, protected: bool) -> None:
+    result = BoxResult(
+        ticket_id=uuid4(),
+        spec_revision=1,
+        status=BoxStatus.COMPLETED,
+        patch="",
+        test_patch=patch,
+        tests=TestReport(passed=0, failed=0, errors=0),
+        turns_used=0,
+        tokens_used=0,
+    )
+    assert asyncio.run(check_protected_paths(result)) is protected

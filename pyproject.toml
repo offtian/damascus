@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "pydantic>=2.14.4",
+    "temporalio>=1.37.0",
 ]
 
 [build-system]

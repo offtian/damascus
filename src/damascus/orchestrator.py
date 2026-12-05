@@ -1,0 +1,192 @@
+"""The ticket workflow: one durable Temporal workflow per ticket revision.
+
+In order: build the image, run the dev box, reject any patch to a protected path, run the review
+box and the gate's own tests, apply gate(), open the PR and wait for the merge. Each of these
+except gate() is an activity, so a finished one is not run again after an orchestrator restart.
+"""
+
+import asyncio
+import os
+import posixpath
+import tempfile
+from datetime import timedelta
+from enum import StrEnum
+
+from temporalio import activity, workflow
+from temporalio.common import RetryPolicy
+
+with workflow.unsafe.imports_passed_through():
+    from damascus.contracts import MAX_BOX_MINUTES, BoxResult, BoxStatus, Ticket, WorkPackage
+    from damascus.gate import Decision, TestOutcome, Verdict, gate
+
+TASK_QUEUE = "damascus-tickets"
+
+# Paths that define what "passing" means; a patch touching one is aborted. Add graders, the
+# red-team suite and extractor prompts here when those files exist. A conftest.py is protected
+# wherever it is.
+PROTECTED_PATHS = ("src/damascus/gate.py", ".github/workflows")
+PROTECTED_NAMES = ("conftest.py",)
+
+
+def _is_protected(path: str) -> bool:
+    # casefold because macOS filesystems ignore case
+    path = posixpath.normpath(path).casefold()
+    if path.startswith(("/", "../")):
+        return True  # leaves the repository, so it cannot be compared
+    return posixpath.basename(path) in PROTECTED_NAMES or any(
+        path == protected
+        or path.startswith(protected + "/")
+        or protected.startswith(path + "/")  # replacing a parent, for example with a symlink
+        for protected in PROTECTED_PATHS
+    )
+
+
+async def _changed_paths(patch: str, *flags: str) -> list[str] | None:
+    """The paths git itself reads from a patch, or None if git cannot read it."""
+    with tempfile.TemporaryDirectory() as empty:  # inside a repository git would skip paths
+        git = await asyncio.create_subprocess_exec(
+            "git",
+            "apply",
+            "--numstat",
+            "-z",
+            *flags,
+            "-",
+            cwd=empty,
+            env={**os.environ, "GIT_CEILING_DIRECTORIES": os.path.dirname(empty)},
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        out, _ = await git.communicate(patch.encode())
+    if git.returncode != 0:
+        return None
+    records = out.decode(errors="surrogateescape").split("\0")
+    return [record.split("\t", 2)[2] for record in records if record]
+
+
+@activity.defn
+async def check_protected_paths(result: BoxResult) -> bool:
+    """True if either patch touches a protected path, or cannot be read."""
+    for patch in (result.patch, result.test_patch):
+        if not patch:
+            continue
+        # reversed as well, because a rename lists only its destination in each direction
+        for flags in ((), ("--reverse",)):
+            paths = await _changed_paths(patch, *flags)
+            if paths is None or any(map(_is_protected, paths)):
+                return True
+    return False
+
+
+class TicketOutcome(StrEnum):
+    MERGED = "MERGED"
+    SENT_BACK = "SENT_BACK"  # ends the workflow; there is no retry loop yet
+    ABORTED = "ABORTED"
+
+
+# Activity contracts. None of those below is implemented yet; a worker registers its own
+# implementations under the same names, as the tests do.
+# A retried activity must not create a second box or PR: implementations key the box name
+# and PR branch on activity.info().workflow_id, which is unique per ticket revision.
+
+
+@activity.defn
+async def build_image(ticket: Ticket) -> str:
+    raise NotImplementedError
+
+
+@activity.defn
+async def run_dev_box(package: WorkPackage, image: str) -> BoxResult:
+    raise NotImplementedError
+
+
+@activity.defn
+async def run_review_box(ticket: Ticket, result: BoxResult, image: str) -> Verdict:
+    raise NotImplementedError
+
+
+@activity.defn
+async def run_gate_tests(ticket: Ticket, result: BoxResult, image: str) -> TestOutcome:
+    raise NotImplementedError
+
+
+@activity.defn
+async def open_pr(ticket: Ticket, result: BoxResult) -> str:
+    raise NotImplementedError
+
+
+_BOX = timedelta(minutes=MAX_BOX_MINUTES + 5)  # the box's own 60-minute TTL fires first
+_RETRY = RetryPolicy(maximum_attempts=3)
+
+
+def workflow_id(ticket: Ticket) -> str:
+    """One workflow per ticket revision; Temporal refuses a second start with the same id."""
+    return f"ticket-{ticket.ticket_id}-r{ticket.spec_revision}"
+
+
+@workflow.defn
+class TicketWorkflow:
+    def __init__(self) -> None:
+        self._merged: set[str] = set()
+
+    @workflow.signal
+    def merged(self, pr_url: str) -> None:
+        # Remembered by URL: only the PR this run opens can complete it, and a merge that
+        # arrives before open_pr has reported back is not lost.
+        self._merged.add(pr_url)
+
+    @workflow.run
+    async def run(self, package: WorkPackage) -> TicketOutcome:
+        ticket = package.ticket
+        image = await workflow.execute_activity(
+            build_image, ticket, start_to_close_timeout=_BOX, retry_policy=_RETRY
+        )
+        result = await workflow.execute_activity(
+            run_dev_box, args=[package, image], start_to_close_timeout=_BOX, retry_policy=_RETRY
+        )
+        if result.status is not BoxStatus.COMPLETED:
+            return TicketOutcome.ABORTED  # no patch worth reviewing; back to the human
+
+        # Checked before any other box runs the patch.
+        protected = await workflow.execute_activity(
+            check_protected_paths,
+            result,
+            start_to_close_timeout=timedelta(minutes=1),
+            retry_policy=_RETRY,
+        )
+        if protected:
+            return TicketOutcome.ABORTED
+
+        review = await workflow.execute_activity(
+            run_review_box,
+            args=[ticket, result, image],
+            start_to_close_timeout=_BOX,
+            retry_policy=_RETRY,
+        )
+        tests = await workflow.execute_activity(
+            run_gate_tests,
+            args=[ticket, result, image],
+            start_to_close_timeout=_BOX,
+            retry_policy=_RETRY,
+        )
+        decision = gate(
+            protected_path_touched=protected,
+            review=review,
+            gate_tests=tests,
+        )
+        match decision:
+            case Decision.ABORT:
+                return TicketOutcome.ABORTED
+            case Decision.SEND_BACK:
+                return TicketOutcome.SENT_BACK
+            case Decision.PASS:
+                pass
+
+        pr_url = await workflow.execute_activity(
+            open_pr,
+            args=[ticket, result],
+            start_to_close_timeout=timedelta(minutes=5),
+            retry_policy=_RETRY,
+        )
+        await workflow.wait_condition(lambda: pr_url in self._merged)  # can take days
+        return TicketOutcome.MERGED
