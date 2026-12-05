@@ -11,6 +11,7 @@ Plan steps carry gates. Do not write code for a step marked `[NEEDS APPROVAL]` u
 ## Commands
 
 ```sh
+just                                 # list the shortcuts: check, test, fix, build, up, mlflow
 uv sync                              # Python 3.13, deps from uv.lock
 git config core.hooksPath .githooks  # once per clone; pre-commit runs ruff format --check and ruff check
 uv run ruff check .

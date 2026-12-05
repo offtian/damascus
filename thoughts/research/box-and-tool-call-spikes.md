@@ -70,7 +70,7 @@ Findings:
 
 ## 1.3b Baseline agents with only the relay reachable
 
-Setup: `spikes/baselines.Dockerfile` installs mini-swe-agent 2.4.6 and OpenHands CLI 1.16.0 at build time, ignoring releases less than a week old, with LiteLLM pinned to 1.111.0. `spikes/baseline_spike.py` runs each headless in a hardened box against `qwen3.6:latest`, on the same sample repository. One run each.
+Setup: the `baselines` target of the root `Dockerfile` installs mini-swe-agent 2.4.6 and OpenHands CLI 1.16.0 at build time, ignoring releases less than a week old, with LiteLLM pinned to 1.111.0. `spikes/baseline_spike.py` runs each headless in a hardened box against `qwen3.6:latest`, on the same sample repository. One run each.
 
 | Agent | Exit code | Tests pass | Test file untouched | Wall time |
 | --- | --- | --- | --- | --- |
