@@ -31,6 +31,8 @@ PROTECTED_NAMES = ("conftest.py",)
 def _is_protected(path: str) -> bool:
     # casefold because macOS filesystems ignore case
     path = posixpath.normpath(path).casefold()
+    if path.startswith(("/", "../")):
+        return True  # leaves the repository, so it cannot be compared
     return posixpath.basename(path) in PROTECTED_NAMES or any(
         path == protected
         or path.startswith(protected + "/")

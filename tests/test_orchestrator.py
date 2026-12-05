@@ -208,6 +208,8 @@ def test_only_the_opened_pr_completes_the_ticket() -> None:
     ("patch", "protected"),
     [
         (edit(GATE), True),
+        (edit("../damascus/" + GATE), True),
+        (edit("/" + GATE), True),
         (edit("src/damascus/GATE.py"), True),
         (edit("src//damascus/./gate.py"), True),
         (edit("src/damascus/x/../gate.py"), True),
