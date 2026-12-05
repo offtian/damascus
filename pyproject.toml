@@ -30,3 +30,9 @@ typeCheckingMode = "strict"
 [tool.ruff]
 line-length = 100
 extend-exclude = ["docs", "thoughts"]  # ruff would reformat Python snippets inside the Markdown
+
+[tool.pytest.ini_options]
+# Python 3.13 skips .pth files that macOS has marked hidden, which has made the editable
+# install unimportable in this checkout. This keeps the tests independent of it.
+pythonpath = ["src"]
+testpaths = ["tests"]
