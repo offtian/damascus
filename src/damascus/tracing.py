@@ -12,6 +12,7 @@ nothing reads decisions from it.
 
 import argparse
 import base64
+import json
 import os
 import subprocess
 import sys
@@ -21,7 +22,7 @@ import urllib.request
 from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO, cast
 
 from openinference.instrumentation import TraceConfig
 from openinference.instrumentation.openai_agents import OpenAIAgentsInstrumentor
@@ -34,12 +35,152 @@ from opentelemetry.trace import Span, Tracer
 PREFIX = "OTLP "
 
 
+def _text(parts: object) -> str:
+    """The text of a content value: a string, or a list of parts holding text."""
+    if isinstance(parts, list):
+        return "".join(str(part.get("text", "")) for part in cast("list[dict[str, Any]]", parts))
+    return str(parts or "")
+
+
+def _messages(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Responses conversation items as chat messages, the shape MLflow draws as a conversation.
+
+    The reasoning, text and tool calls of one model reply become one assistant message.
+    """
+    messages: list[dict[str, Any]] = []
+    reply: dict[str, Any] | None = None
+    for item in items:
+        kind = item.get("type")
+        if kind == "function_call_output":
+            reply = None
+            messages.append(
+                {"role": "tool", "tool_call_id": item["call_id"], "content": str(item["output"])}
+            )
+            continue
+        if item.get("role") not in (None, "assistant"):
+            reply = None
+            messages.append({"role": item["role"], "content": _text(item.get("content"))})
+            continue
+        if reply is None:
+            reply = {"role": "assistant", "content": ""}
+            messages.append(reply)
+        if kind == "function_call":
+            function = {"name": item["name"], "arguments": item["arguments"]}
+            call = {"id": item["call_id"], "type": "function", "function": function}
+            reply.setdefault("tool_calls", []).append(call)
+            continue
+        if kind == "reasoning":
+            text = f"[reasoning] {_text(item.get('summary'))}"
+        else:
+            text = _text(item.get("content"))
+        reply["content"] = "\n\n".join(part for part in (reply["content"], text) if part)
+    return messages
+
+
+def _readable(span: ReadableSpan) -> ReadableSpan:
+    """A span as MLflow can draw it; for a model span, as a conversation.
+
+    The instrumentor records the whole response object as the output, which buries the reply among
+    tool schemas and empty fields. Here the input is the conversation, starting with the
+    instructions, the output is the reply alone, and tools and settings get their own attributes.
+    """
+    attributes = dict(span.attributes or {})
+    if attributes.get("openinference.span.kind") == "TOOL":
+        return _tool(span, attributes)
+    if attributes.get("openinference.span.kind") != "LLM":
+        return span
+    try:
+        response: dict[str, Any] = json.loads(str(attributes["output.value"]))
+        output = _messages(response["output"])
+        asked = str(attributes["input.value"])
+        items: list[dict[str, Any]] = (
+            json.loads(asked)
+            if attributes.get("input.mime_type") == "application/json"
+            else [{"role": "user", "content": asked}]
+        )
+        instructions = response.get("instructions")
+        system = [{"role": "system", "content": instructions}] if instructions else []
+        conversation = system + _messages(items)
+        choices = [{"index": index, "message": message} for index, message in enumerate(output)]
+        declared: list[dict[str, Any]] = response.get("tools") or []
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    key: tool[key] for key in ("name", "description", "parameters") if key in tool
+                },
+            }
+            for tool in declared
+        ]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return span  # not a Responses reply; leave what was recorded
+    settings = ("temperature", "top_p", "max_output_tokens", "status")
+    attributes.update(
+        {
+            "input.value": json.dumps({"messages": conversation}),
+            "input.mime_type": "application/json",
+            "output.value": json.dumps({"choices": choices}),
+            "output.mime_type": "application/json",
+            "mlflow.message.format": "openai",
+            "mlflow.chat.tools": json.dumps(tools),
+            "llm.invocation_parameters": json.dumps(
+                {key: response[key] for key in settings if response.get(key) is not None}
+            ),
+        }
+    )
+    return _with(span, attributes)
+
+
+def _fenced(value: object) -> object:
+    """Text with line breaks as a code block: MLflow draws strings as Markdown, which would run
+    the lines of a file together."""
+    if not isinstance(value, str) or "\n" not in value.strip():
+        return value
+    fence = "```"
+    while fence in value:
+        fence += "`"
+    body = value.rstrip("\n")
+    return f"{fence}\n{body}\n{fence}"
+
+
+def _tool(span: ReadableSpan, attributes: dict[str, Any]) -> ReadableSpan:
+    """A tool span whose file contents and command output keep their lines in the viewer."""
+    if attributes.get("input.mime_type") == "application/json":
+        try:
+            arguments: dict[str, Any] = json.loads(str(attributes["input.value"]))
+            attributes["input.value"] = json.dumps(
+                {key: _fenced(value) for key, value in arguments.items()}
+            )
+        except (KeyError, ValueError, AttributeError):
+            pass  # not an object of arguments; leave what was recorded
+    if "output.value" in attributes:
+        attributes["output.value"] = _fenced(attributes["output.value"])
+    return _with(span, attributes)
+
+
+def _with(span: ReadableSpan, attributes: dict[str, Any]) -> ReadableSpan:
+    return ReadableSpan(
+        name=span.name,
+        context=span.context,
+        parent=span.parent,
+        resource=span.resource,
+        attributes=attributes,
+        events=span.events,
+        links=span.links,
+        kind=span.kind,
+        status=span.status,
+        start_time=span.start_time,
+        end_time=span.end_time,
+        instrumentation_scope=span.instrumentation_scope,
+    )
+
+
 class _LineExporter(SpanExporter):
     def __init__(self, out: TextIO) -> None:
         self._out = out
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
-        payload = encode_spans(spans).SerializeToString()
+        payload = encode_spans([_readable(span) for span in spans]).SerializeToString()
         self._out.write(f"{PREFIX}{base64.b64encode(payload).decode()}\n")
         self._out.flush()
         return SpanExportResult.SUCCESS

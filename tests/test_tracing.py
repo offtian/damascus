@@ -73,6 +73,7 @@ def model_reply(_: dict[str, str], body: bytes) -> bytes:
         "created_at": 0,
         "model": "m",
         "status": "completed",
+        "instructions": "be brief",
         "output": [item],
         "parallel_tool_calls": True,
         "tool_choice": "auto",
@@ -122,6 +123,12 @@ def test_a_run_is_traced_only_locally_and_its_spans_reach_the_server() -> None:
     spans = [decode(line) for line in lines]
     by_kind = {attributes(s)["openinference.span.kind"]: attributes(s) for s in spans}
     assert by_kind["LLM"]["llm.token_count.total"] == 5
+    # The last model call: the conversation so far in, and only the reply out.
+    asked = json.loads(str(by_kind["LLM"]["input.value"]))["messages"]
+    assert [message["role"] for message in asked] == ["system", "user", "assistant", "tool"]
+    assert asked[2]["tool_calls"][0]["function"]["name"] == "ping"
+    replied = json.loads(str(by_kind["LLM"]["output.value"]))["choices"]
+    assert [choice["message"] for choice in replied] == [{"role": "assistant", "content": "done"}]
     assert by_kind["TOOL"]["output.value"] == "pong"
     assert not [key for key in by_kind["LLM"] if key.startswith("llm.input_messages")]
     root = spans[-1]
@@ -167,3 +174,9 @@ def test_a_run_is_loaded_as_it_prints_and_keeps_what_cannot_be_loaded(
     kept = Path(capsys.readouterr().err.split("< ")[-1].strip())
     assert kept.read_text() == span + "\n"
     kept.unlink()
+
+
+def test_multi_line_tool_text_keeps_its_lines() -> None:
+    text = "a\n```\nb\n"
+    assert tracing._fenced(text) == "````\na\n```\nb\n````"  # pyright: ignore[reportPrivateUsage]
+    assert tracing._fenced("written") == "written"  # pyright: ignore[reportPrivateUsage]
