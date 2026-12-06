@@ -15,7 +15,8 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Worker
 
-from damascus import boxes, fixed, orchestrator, reviewer, settings
+from damascus import boxes, fixed, orchestrator, settings
+from damascus.agents import reviewer
 from damascus.contracts import (
     BoxResult,
     BoxStatus,

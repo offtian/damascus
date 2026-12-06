@@ -19,7 +19,8 @@ from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
-    from damascus import boxes, fixed, images, pr, reviewer, settings
+    from damascus import boxes, fixed, images, pr, settings
+    from damascus.agents import reviewer
     from damascus.contracts import (
         MAX_BOX_MINUTES,
         BoxResult,

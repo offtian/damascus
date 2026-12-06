@@ -11,9 +11,9 @@ from typing import Any
 import agents
 import pytest
 from agents.exceptions import ModelBehaviorError
-from test_worker import BROKEN, FIXED, Scripted, call, git, reply, say
+from test_dev import BROKEN, FIXED, Scripted, call, git, reply, say
 
-from damascus import reviewer
+from damascus.agents import reviewer
 
 BASE = "7" * 40
 

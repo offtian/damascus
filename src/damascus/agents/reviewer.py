@@ -2,7 +2,7 @@
 
 Runs in a box on the relay, from the repository image, in the agent environment:
 
-    python -P -m damascus.reviewer MODEL REQUEST
+    python -P -m damascus.agents.reviewer MODEL REQUEST
 
 REQUEST is the JSON below, compressed and base64-encoded so a large patch fits in one argument.
 The reviewer reads a copy of the checkout with the patch applied. It has tools to read, list
@@ -19,7 +19,6 @@ person reading them; only the verdict goes on to the gate.
 import asyncio
 import base64
 import json
-import os
 import shutil
 import sys
 import zlib
@@ -29,17 +28,22 @@ from typing import Any, Literal
 
 from agents import (
     Agent,
-    MaxTurnsExceeded,
     Model,
     ModelSettings,
     OpenAIResponsesModel,
-    Runner,
     function_tool,
 )
-from openai import AsyncOpenAI
 
-from damascus import fixed, settings, worker
-from damascus.worker import BudgetHooks, BudgetSpent, RetryLostCalls, git, resolve
+from damascus import fixed, settings
+from damascus.agents import base
+from damascus.agents.base import (
+    BudgetHooks,
+    RetryLostCalls,
+    git,
+    relay_client,
+    resolve,
+    run_until_submitted,
+)
 
 REMINDER = "Call submit_review now with your verdict and reasons."
 
@@ -136,7 +140,7 @@ async def review(
     @function_tool
     async def search(pattern: str) -> str:
         """Search the patched repository's files for a regular expression."""
-        _, out = await worker.run(["git", "grep", "-n", "-E", "-e", pattern], repo, 60)
+        _, out = await base.run(["git", "grep", "-n", "-E", "-e", pattern], repo, 60)
         return out[: settings.get().tool_output_chars]
 
     @function_tool
@@ -156,19 +160,15 @@ async def review(
         ),
         tool_use_behavior={"stop_at_tool_names": ["submit_review"]},
     )
-    async with asyncio.timeout(settings.get().review_seconds):
-        try:
-            history: str | list[Any] = prompt_of(request)
-            for _ in range(1 + settings.get().review_reminders):
-                result = await Runner.run(
-                    agent, history, max_turns=settings.get().review_max_turns
-                )
-                if submitted:
-                    break
-                # The model answered in prose; remind it how to finish.
-                history = [*result.to_input_list(), {"role": "user", "content": REMINDER}]
-        except (MaxTurnsExceeded, BudgetSpent):
-            pass
+    await run_until_submitted(
+        agent,
+        prompt_of(request),
+        submitted,
+        max_turns=settings.get().review_max_turns,
+        seconds=settings.get().review_seconds,
+        reminders=settings.get().review_reminders,
+        reminder=REMINDER,
+    )
     if not submitted:
         raise RuntimeError("the reviewer ended without a verdict")
     return submitted[-1]
@@ -179,12 +179,9 @@ async def main(argv: Sequence[str]) -> None:
 
     model_name, packed = argv
     tracer = tracing.start_tracing()
-    client = AsyncOpenAI(
-        base_url=settings.get().relay_url, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600
-    )
     request = decode(packed)
     with tracing.traced_run(tracer, "reviewer", prompt_of(request)) as span:
-        model = OpenAIResponsesModel(model=model_name, openai_client=client)
+        model = OpenAIResponsesModel(model=model_name, openai_client=relay_client())
         answer = await review(request, model)
         tracing.record_outcome(span, answer["reasons"], {"verdict": answer["verdict"]})
     print("REVIEW " + json.dumps(answer), flush=True)

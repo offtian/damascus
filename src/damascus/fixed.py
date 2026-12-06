@@ -19,9 +19,9 @@ TESTS_DIR = "tests"  # changes here are reported as the test patch
 # What a box runs. The agent environment is apart from the repository's own, so the repository's
 # packages and the worker's never see each other; `-P` keeps the working directory off the path.
 AGENT_PYTHON = "/opt/agent/bin/python"
-WORKER_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.worker")
-REVIEWER_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.reviewer")
-SPEC_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.specagent")
+WORKER_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.agents.dev")
+REVIEWER_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.agents.reviewer")
+SPEC_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.agents.spec")
 GATE_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.gatebox")
 PYTEST_COMMAND = ("pytest",)  # the repository's own, found on PATH
 PYTEST_PYTHON = "python"  # the interpreter `pytest` runs in, found on PATH

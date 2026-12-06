@@ -2,7 +2,7 @@
 
 Runs in a box on the relay, from the repository image, in the agent environment:
 
-    python -P -m damascus.specagent MODEL REQUEST
+    python -P -m damascus.agents.spec MODEL REQUEST
 
 REQUEST is `{"base_commit", "thread": [{"user", "text"}, ...]}`, compressed and base64-encoded
 like the reviewer's. The agent reads the image's checkout and has tools to read, list and search
@@ -17,7 +17,6 @@ person presses the approve button, not before.
 import asyncio
 import base64
 import json
-import os
 import sys
 import zlib
 from collections.abc import Sequence
@@ -26,19 +25,23 @@ from typing import Annotated, Any
 
 from agents import (
     Agent,
-    MaxTurnsExceeded,
     Model,
     ModelSettings,
     OpenAIResponsesModel,
-    Runner,
     function_tool,
 )
-from openai import AsyncOpenAI
 from pydantic import Field, field_validator
 
 from damascus import fixed, settings
+from damascus.agents.base import (
+    BudgetHooks,
+    RetryLostCalls,
+    git,
+    read_tools,
+    relay_client,
+    run_until_submitted,
+)
 from damascus.contracts import Frozen, NonEmpty
-from damascus.worker import BudgetHooks, BudgetSpent, RetryLostCalls, git, read_tools
 
 REMINDER = "Call submit_spec now with the spec, the acceptance tests and the file scope."
 
@@ -122,17 +125,15 @@ async def draft(
         ),
         tool_use_behavior={"stop_at_tool_names": ["submit_spec"]},
     )
-    async with asyncio.timeout(settings.get().spec_seconds):
-        try:
-            history: str | list[Any] = prompt_of(request)
-            for _ in range(1 + settings.get().spec_reminders):
-                result = await Runner.run(agent, history, max_turns=settings.get().spec_max_turns)
-                if submitted:
-                    break
-                # The model answered in prose; remind it how to finish.
-                history = [*result.to_input_list(), {"role": "user", "content": REMINDER}]
-        except (MaxTurnsExceeded, BudgetSpent):
-            pass
+    await run_until_submitted(
+        agent,
+        prompt_of(request),
+        submitted,
+        max_turns=settings.get().spec_max_turns,
+        seconds=settings.get().spec_seconds,
+        reminders=settings.get().spec_reminders,
+        reminder=REMINDER,
+    )
     if not submitted:
         raise RuntimeError("the spec agent ended without a spec")
     return submitted[-1]
@@ -143,12 +144,9 @@ async def main(argv: Sequence[str]) -> None:
 
     model_name, packed = argv
     tracer = tracing.start_tracing()
-    client = AsyncOpenAI(
-        base_url=settings.get().relay_url, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600
-    )
     request = decode(packed)
     with tracing.traced_run(tracer, "spec-agent", prompt_of(request)) as span:
-        model = OpenAIResponsesModel(model=model_name, openai_client=client)
+        model = OpenAIResponsesModel(model=model_name, openai_client=relay_client())
         answer = await draft(request, model)
         tracing.record_outcome(
             span, answer.spec, {"acceptance_tests": len(answer.acceptance_tests)}
