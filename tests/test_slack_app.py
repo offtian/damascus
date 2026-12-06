@@ -33,6 +33,7 @@ from damascus.slack_app import (
     register,
     run_listener,
 )
+from damascus.threads import ThreadState, ThreadStore
 
 CHANNEL, OTHER_CHANNEL = "C-damascus", "C-elsewhere"
 USER, STRANGER = "U-owner", "U-stranger"
@@ -162,6 +163,14 @@ def test_a_noted_or_ignored_message_does_not_ask_for_a_draft() -> None:
         run(rig.send(event("message", thread_ts=ROOT)))
         assert len(rig.chat.messages) == 1
         assert rig.drafting == []
+
+
+@pytest.mark.parametrize("subtype", ["thread_broadcast", "file_share"])
+def test_a_reply_sent_to_the_channel_too_or_with_a_file_is_still_heard(subtype: str) -> None:
+    rig = Rig(FakeChat())
+    run(rig.send(event("message", thread_ts=ROOT, subtype=subtype)))
+    assert len(rig.chat.messages) == 1
+    assert rig.drafting == [(CHANNEL, ROOT)]
 
 
 @pytest.mark.parametrize(
@@ -296,33 +305,79 @@ def conn() -> Iterator[psycopg.Connection[tuple[object, ...]]]:
 
 
 class Builds:
+    def __init__(self) -> None:
+        self.cancelled: list[int] = []
+
     async def start(self, package: WorkPackage) -> None: ...
 
-    async def cancel(self, ticket_id: UUID, spec_revision: int) -> None: ...
+    async def cancel(self, ticket_id: UUID, spec_revision: int) -> None:
+        self.cancelled.append(spec_revision)
 
     async def merged(self, ticket_id: UUID, spec_revision: int, pr_url: str) -> None: ...
 
 
-def test_a_stranger_is_ignored_and_a_redelivered_message_is_applied_once(
-    conn: psycopg.Connection[tuple[object, ...]],
-) -> None:
-    chat = Chat(
+def real_chat(conn: psycopg.Connection[tuple[object, ...]], builds: Builds | None = None) -> Chat:
+    return Chat(
         conn,
-        Builds(),
+        builds or Builds(),
         allowed=frozenset({USER}),
         repo="offtian/damascus",
         budget=Budget(max_turns=10, max_tokens=1000, max_minutes=60),
     )
+
+
+BASE = "a" * 40
+
+
+def test_a_stranger_is_ignored(conn: psycopg.Connection[tuple[object, ...]]) -> None:
+    chat = real_chat(conn)
     rig = Rig(chat)
     thread = "1700000100.000100"
     run(rig.send(event("app_mention", ts=thread, user=STRANGER)))
     assert rig.drafting == []
     assert chat.has_thread(CHANNEL, thread) is False
 
+
+def test_a_redelivered_opening_message_is_not_taken_for_a_correction(
+    conn: psycopg.Connection[tuple[object, ...]],
+) -> None:
+    # Once the draft is posted, a second delivery of the message that opened the thread would be
+    # a correction if it carried a new id; it carries the same id, so the store drops it.
+    chat = real_chat(conn)
+    rig = Rig(chat)
+    thread = "1700000200.000100"
     run(rig.send(event("app_mention", ts=thread)))
-    run(rig.send(event("app_mention", ts=thread)))  # Slack delivers it again
-    run(rig.send(event("message", ts=thread, thread_ts=thread)))  # and as a plain message
+    run(chat.on_draft(CHANNEL, thread, "draft-1", DRAFT, BASE))
+    run(rig.send(event("app_mention", ts=thread)))
+    run(rig.send(event("message", ts=thread, thread_ts=thread)))
     assert rig.drafting == [(CHANNEL, thread)]
+    assert ThreadStore(conn).state(CHANNEL, thread) is ThreadState.AWAITING_APPROVAL
+
+    # A message with a timestamp of its own is a correction, once.
+    run(rig.send(event("message", ts="1700000200.000900", thread_ts=thread)))
+    run(rig.send(event("message", ts="1700000200.000900", thread_ts=thread)))
+    assert rig.drafting == [(CHANNEL, thread)] * 2
+
+
+def test_revise_after_approval_cancels_the_running_ticket(
+    conn: psycopg.Connection[tuple[object, ...]],
+) -> None:
+    builds = Builds()
+    chat = real_chat(conn, builds)
+    rig = Rig(chat)
+    thread = "1700000300.000100"
+    run(rig.send(event("app_mention", ts=thread)))
+    revision = run(chat.on_draft(CHANNEL, thread, "draft-1", DRAFT, BASE))
+    body = press(APPROVE_ACTION, str(revision))
+    body["message"]["thread_ts"] = thread
+    run(rig.send(body))
+    assert ThreadStore(conn).state(CHANNEL, thread) is ThreadState.BUILDING
+
+    body = press(REVISE_ACTION, str(revision), action_ts="1700000301.000100")
+    body["message"]["thread_ts"] = thread
+    run(rig.send(body))
+    assert builds.cancelled == [revision]
+    assert ThreadStore(conn).state(CHANNEL, thread) is ThreadState.DRAFTING
 
 
 # Configuration

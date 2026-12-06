@@ -42,6 +42,8 @@ APPROVE_ACTION = "damascus_approve"
 REVISE_ACTION = "damascus_revise"
 _BUTTONS = {APPROVE_ACTION: Button.APPROVE, REVISE_ACTION: Button.REVISE}
 
+_HUMAN_SUBTYPES = ("thread_broadcast", "file_share")
+
 STALE_NOTICE = "That draft is not the newest one. Use the buttons on the newest draft."
 
 _BLOCK_TEXT_LIMIT = 3000  # characters in one section block
@@ -172,8 +174,9 @@ class SlackEvents:
 
     def _ours(self, payload: dict[str, Any]) -> _MessageEvent | None:
         # Edits, deletions, joins and the bot's own posts carry a subtype or a bot id, and often
-        # no user, so they are dropped before parsing rather than logged as malformed.
-        if payload.get("subtype") or payload.get("bot_id"):
+        # no user, so they are dropped before parsing rather than logged as malformed. A reply
+        # also sent to the channel, or with a file, is still a person's message.
+        if payload.get("subtype") not in (None, *_HUMAN_SUBTYPES) or payload.get("bot_id"):
             return None
         event = _parse(_MessageEvent, payload)
         return event if event and event.channel == self._channel else None
