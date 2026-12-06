@@ -14,20 +14,20 @@ Build the factory that turns an approved spec into a reviewed pull request witho
 - **gate() reads verdict enums, test results and CI status, never worker prose.**
 - **Reviews run in their own boxes; boxes live at most one hour; you merge.**
 - **POC target repo is the Damascus repo itself.**
-- **Decided (Ollie, 5 Dec): all local, no hosting cost.** Orchestrator, gate(), Slack bot and Postgres run natively on your M3 Max (64 GB); boxes are Docker containers on an internal network whose only other member is the relay container; models run on Ollama on the Mac, plus a hosted model for coding baselines. The Overview sets out how each rule holds on Docker and what isolation is weaker than a microVM. Modal ($30 credit) and Vercel Sandbox stay as later backends behind the same `BoxBackend` interface.
+- **Decided (Ollie, 5 Dec): all local, no hosting cost.** Orchestrator, gate(), Slack bot and Postgres run natively on your M3 Max (64 GB); boxes are Docker containers on an internal network whose only other member is the relay container; models run on Ollama on the Mac, plus a hosted model for coding baselines. The Overview sets out how each rule holds on Docker and what isolation is weaker than a microVM. Other box backends can be added later behind the same `BoxBackend` interface.
+- **Hosted baseline model:** Claude Sonnet 5.5 at $50 a month (T4); no hosted call until you add a provider key to the relay.
+- **Local model:** `qwen3.6:latest` for spec, dev and review (step 1.4).
+- **Baseline agents:** mini-swe-agent and OpenHands CLI both run with only the relay reachable (spike 1.3b).
 - **Protected paths:** gate(), the decision table, graders, red-team suite, CI workflows, root conftest and extractor prompts. The orchestrator refuses any agent diff that touches them, and gate() runs their tests from the base branch.
 - **gate() trusts its own test run, not GitHub Actions.** Tests run in a fresh offline gate box; Actions on agent branches get no secrets and a read-only token.
-- **Orchestrator runs on Temporal:** one workflow per ticket, each box an activity, signals for waits such as your merge; the local dev server is one binary. The Temporal integration for the Agents SDK is skipped for now because it pins an older SDK version. DBOS is the lighter fallback.
+- **Orchestrator runs on Temporal:** one workflow per ticket revision (T19), each box an activity, signals for waits such as your merge; the local dev server is one binary. The Temporal integration for the Agents SDK is skipped for now because it pins an older SDK version. DBOS is the lighter fallback.
 - **Relay is hardened LiteLLM.** Two malicious LiteLLM releases in 2026 mean digest pinning, signature checks and a one-week adoption lag (step 2.2 and its note).
 
-## Key unresolved issues
+## Open items
 
-- **Hosted baseline model:** Claude Sonnet 5.5 at $50 a month (decision T4, decided under delegation, 5 Dec); no hosted call until you add a provider key to the relay.
-- **Local container runtime** \[TBC\] · Docker Desktop, OrbStack or Apple's `container` · spike 1.3c.
-- **Baseline agents offline** \[TBC\] · can mini-swe-agent and OpenHands CLI run with only the relay reachable · spike 1.3b.
-- **Max send-backs per ticket** \[TBC\] · default proposed: 2 · you, step 3.3.
-
-None of these block Phase 1, which exists to settle them. 1.1, 1.2 and the local model in 1.4 are approved.
+- Docker file sharing is still at its default and must be limited to one folder (step 1.3c).
+- Maximum send-backs per ticket: step 3.3.
+- CODEOWNERS on the protected paths: step 2.6.
 
 ## Phased plan
 
@@ -37,21 +37,13 @@ None of these block Phase 1, which exists to settle them. 1.1, 1.2 and the local
 | --- | --- | --- | --- | --- | --- | --- |
 | 1.1 | Ticket and work-package contract | \[APPROVED\] The box gets spec, acceptance tests, file scope, budget and recall package, and nothing else (5 Dec); models in `src/damascus/contracts.py` | One frozen Pydantic model every box and plan agrees on | In: design doc, factory slides. Out: `Ticket`, `WorkPackage`, `BoxResult` models plus JSON schema | Missing a field forces a breaking change across plans | Schema reviewed by you; round-trip property test passes |
 | 1.2 | Verdict enum and gate decision table | \[APPROVED\] Six rows, first match wins (5 Dec): protected path touched, reviewer ABORT or gate tests unable to run = ABORT; gate tests fail or reviewer SEND\_BACK = SEND\_BACK; only APPROVE + tests pass = PASS. Table in `src/damascus/gate.py` | A total, closed mapping from evidence to PASS / SEND\_BACK / ABORT | In: 1.1. Out: `Verdict` enum, decision table as data | An unlisted combination slips through | Table covers every combination of inputs (checked by an exhaustive test) |
-| 1.3a | Spike: Agents SDK + Ollama tool calls, from a box through the relay | \[AUTONOMOUS\] | Prove the Responses path works with the shortlisted local models for file edit and test-run tools | In: the three candidates below. Out: spike notes, tool-call validity, tokens per second, minutes per ticket | Malformed tool calls; Ollama reports a truncated reply as completed on the Responses path | At least 8 of 10 scripted runs produce only valid tool calls for at least one candidate; truncation handled |
+| 1.3a | Spike: Agents SDK + Ollama tool calls, from a box through the relay | \[AUTONOMOUS\] | Prove the Responses path works with the shortlisted local models for file edit and test-run tools | In: three candidate models. Out: spike notes, tool-call validity, tokens per second, minutes per ticket | Malformed tool calls; Ollama reports a truncated reply as completed on the Responses path | At least 8 of 10 scripted runs produce only valid tool calls for at least one candidate; truncation handled |
 | 1.3b | Spike: baseline agents via relay, no other egress | \[AUTONOMOUS\] | Check that mini-swe-agent and OpenHands CLI run with only the relay reachable | In: both agents. Out: yes/no with evidence for each | An agent phones home or needs its own auth | Runs a sample ticket with egress blocked, or documented reason it cannot |
 | 1.3c | Spike: local box runtime | \[AUTONOMOUS\] | Pick Docker Desktop, OrbStack or Apple's `container` (one lightweight VM per container) for the `BoxBackend` | In: Mac. Out: spike notes, box start time, isolation findings | Apple `container` may not support an internal-only network with a relay; Docker Desktop shares your home folder with its VM by default | Box reaches the relay and nothing else: not the internet, not `host.docker.internal`, not your LAN, not Ollama directly; Docker file sharing limited to one folder |
 | 1.4 | Model shortlist per step (spec, dev, review) | \[APPROVED\] `qwen3.6:latest` is the local model for spec, dev and review (5 Dec); it was the only candidate to pass 1.3a. Hosted baseline: Claude Sonnet 5.5 (T4, decided under delegation, 5 Dec) | Fix the models Phase 2 and Plan 4 run against | In: 1.3a results, decision T4. Out: shortlist with tokens per second and minutes per ticket on your Mac | Shortlist too weak to finish any ticket | Each listed model passed 1.3a or is the hosted baseline |
 | 1.5 | Orchestrator runtime | \[APPROVED\] Temporal (5 Dec); DBOS is the lighter fallback | Durable ticket workflows that survive restarts, Mac sleep and hour-long waits for your merge | In: 1.1 contract. Out: one ticket workflow (spec, build image, dev box, review, gate, PR, wait for merge) running on the local Temporal dev server | One more process to run on the Mac; the Temporal integration for the Agents SDK pins an older SDK version, so it is skipped for now | Killing the orchestrator mid-ticket and restarting resumes the ticket at the same step with no duplicate box or PR |
 
-**Local shortlist for the M3 Max, 64 GB** (candidates for spike 1.3a, taken from third-party roundups dated Nov 2026 and not yet verified by us):
-
-| Candidate | Size at 4-bit | Why it is on the list |
-| --- | --- | --- |
-| Qwen3-Coder-30B-A3B | about 19 GB | MoE with about 3B active parameters, so the fastest of the three on Apple silicon; 256K context. First choice for the dev step if its tool calls are valid |
-| Devstral 24B | about 14 GB | The only one with a published SWE-bench Verified score in those roundups (46.8%); built for coding agents |
-| A 27B-class dense Qwen model (listed as Qwen3.6-27B in Ollama roundups) | about 17 GB | Dense all-rounder recommended for 64 GB Macs; slower than the MoE, possibly stronger |
-
-By default macOS lets the GPU use about three-quarters of unified memory, so roughly 48 GB. That fits one of these models with a long context plus one or two boxes. Run one model at a time; spec and review can use the same model. Embedding model: a small local one via Ollama, picked in Plan 3 step 1.3. Nothing larger than about 35 GB runs locally, and the POC is all local, so the hosted model is the only stronger option.
+By default macOS lets the GPU use about three-quarters of unified memory, so roughly 48 GB. That fits one local model with a long context plus one or two boxes. Run one model at a time; spec and review use the same model. The embedding model is picked in Plan 3 step 1.3.
 
 ### Phase 2: Box lifecycle and relay — a dev box that can only reach the relay
 

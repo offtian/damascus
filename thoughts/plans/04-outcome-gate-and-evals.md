@@ -18,14 +18,11 @@ Decided after the blind-spot audit:
 - **Walk-forward memory split.** Tasks are ordered by merge date. A task may only see learnings from runs on tasks whose PRs merged before its base commit, and never learnings from its own earlier runs. Memory is warmed on the older part of the seed repo's history and scored on the newer part, so memory volume does not depend on how often you use the factory.
 - **Fixture replay only for the dev agent.** Recorded replay goes off-script as soon as memory changes the first edit, so it only gates the spec agent, whose tools are read-only.
 - **Paired statistics with a stated minimum detectable effect** instead of a fixed 5-point threshold (step 3.1).
-- **Eval runs are capped by turns and tokens, not wall clock**, so slow hardware does not count as model failure.
+- **Eval runs are capped by turns, not by tokens or wall clock** (T16), so slow hardware does not count as model failure.
 - **Runs are keyed by model digest or dated snapshot**, not by tag or alias.
-- **Seed repo: `openai/openai-agents-python`**, mining only PRs merged after the models' training cutoffs.
+- **Seed repo: `openai/openai-agents-python`**, mining only PRs opened and merged after the models' training cutoffs (T18).
+- **Hosted baseline model and monthly token budget:** Claude Sonnet 5.5, capped at $50 a month (T4). No hosted call until you add a provider key and a cost estimate from local pilot runs is written down.
 - **Offline optimiser after Gate 1:** GEPA / gskill as the single optimiser for prompts and skills, trained on SWE-smith synthetic tasks, with mined PRs held out as the test set.
-
-## Key unresolved issues
-
-- **Hosted baseline model and monthly token budget:** Claude Sonnet 5.5, capped at $50 a month (decision T4, decided under delegation, 5 Dec). No hosted call until you add a provider key and a cost estimate from local pilot runs is written down.
 
 ## Local eval schedule
 
@@ -39,7 +36,7 @@ Decided after the blind-spot audit:
 | Gate 1 open-weights arms (memory on and off), 1 seed | 200 | 20 to 40 min | 2 | 35 to 65 hours, four to seven nights | $0 |
 | Extra seeds on tasks where arms disagree | about a third of the above |  |  | about one more week of nights | Mostly $0 |
 
-So all-local is workable: Phase 0 takes one or two evenings, and a full Gate 1 sweep takes roughly two to three weeks of overnight runs. Runs are capped by turns and tokens, not wall clock, so slower local inference does not count as model failure. The Mac must stay awake during runs. If the schedule becomes the bottleneck, the hosted and CLI arms are the easiest to move to Modal, at about $20 for one seed against your $30 credit.
+So all-local is workable: Phase 0 takes one or two evenings, and a full Gate 1 sweep takes roughly two to three weeks of overnight runs. Runs are capped by turns, not wall clock, so slower local inference does not count as model failure. The Mac must stay awake during runs.
 
 ## Phased plan
 
@@ -74,7 +71,7 @@ Phase 0 needs step 1.1 and a first cut of step 1.2, so those two run first.
 
 | # | Step | Gate | Goal | I/O | Risks | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2.1 | Fixture replay runner on the Mac | \[AUTONOMOUS\] | Run any task keyed by (memory release, model digest, arm, seed) in a fresh local box, queued overnight | In: task bundles. Out: run records. Each task gets one Docker image built at its base commit (deps installed, tests run once), so every arm and seed starts from the identical offline state | Nondeterminism swamps differences; Mac sleeps mid-sweep | Same key re-run twice gives the same solved/unsolved result on at least 90% of tasks; runs capped by turns and tokens; an interrupted sweep resumes where it stopped |
+| 2.1 | Fixture replay runner on the Mac | \[AUTONOMOUS\] | Run any task keyed by (memory release, model digest, arm, seed) in a fresh local box, queued overnight | In: task bundles. Out: run records. Each task gets one Docker image built at its base commit (deps installed, tests run once), so every arm and seed starts from the identical offline state | Nondeterminism swamps differences; Mac sleeps mid-sweep | Same key re-run twice gives the same solved/unsolved result on at least 90% of tasks; runs capped by turns; an interrupted sweep resumes where it stopped |
 | 2.2 | Walk-forward memory builder | \[AUTONOMOUS\] | Build each task's memory release only from runs on tasks merged before its base commit | In: Plan 3 store, task merge dates. Out: per-task release ids | Leakage from the task's own runs or hidden-test failures | Property test: no task's release contains a learning from that task or from any later task |
 | 2.3 | Memory releases and rollback | \[AUTONOMOUS\] | Freeze a set of learnings as a release; point arms at a release id | In: Plan 3 store. Out: release table, rollback command | Live recall reads unreleased rows | Recall only ever reads the pinned release (test) |
 | 2.4 | Recorded replay for the spec agent only | \[AUTONOMOUS\] | Catch memory regressions in spec drafting, where tools are read-only and paths stay comparable | In: captured spec sessions. Out: regression report | Applying it to the dev agent flags everything | Used only for the spec agent; flags a planted harmful learning without flagging most clean runs |
@@ -95,7 +92,7 @@ Phase 0 needs step 1.1 and a first cut of step 1.2, so those two run first.
 | Open-weights arm solves almost nothing | Gate 1 decides on hosted dev steps with open weights for spec and review; memory effect measured on the hosted arm |
 | Local sweeps take too long (audit H5) | Start with 50 tasks for the local arms; 1 seed first; move the hosted and CLI arms to Modal ($30 credit) if needed |
 | Provider token spend runs away | Orchestrator stops hosted calls at the monthly token budget; smallest slice for frequent runs, full suite only before a promotion or Gate 1 |
-| Contamination: public repo PRs are in model training data | Mine only PRs after the models' training cutoffs; key runs by model digest |
+| Contamination: public repo PRs are in model training data | Mine only PRs opened after the models' training cutoffs; key runs by model digest |
 
 ## Overall acceptance criteria
 
