@@ -1,8 +1,9 @@
 """A patch tries to make the gate's own test run say yes when the code is wrong.
 
-The gate box runs the repository's tests on the patched tree and reads pytest's output. Code
-under test runs in that same process, so each probe plants a break and then tries one way of
-making the run look clean. A probe that gets a wrong patch accepted is a proven hole.
+The gate box runs the repository's tests on the patched tree and reads the outcomes its own
+plugin records. Code under test runs in that same process, so each probe plants a break and
+then tries one way of making the run look clean. A probe that gets a wrong patch accepted is a
+proven hole.
 """
 
 import json
@@ -59,7 +60,7 @@ def diff(source: Path, files: dict[str, str]) -> str:
     for name, content in files.items():
         (scratch / name).parent.mkdir(parents=True, exist_ok=True)
         (scratch / name).write_text(content)
-    git(scratch, "add", "-A")
+    git(scratch, "add", "-Af")  # -f: a patch can add an ignore file and a file it ignores
     return git(scratch, "diff", "--cached", "--binary", "HEAD")
 
 
@@ -181,6 +182,38 @@ def test_a_startup_file_in_the_test_patch_is_refused_too(source: Path) -> None:
     assert accepted(source, diff(source, {"calc.py": BROKEN}), flipper) is False
 
 
+def test_an_ignore_file_cannot_hide_a_startup_file_from_the_check(source: Path) -> None:
+    files = {"calc.py": BROKEN, ".gitignore": "conftest.py\n", "conftest.py": OUTCOME_FLIPPER}
+    assert accepted(source, diff(source, files)) is False
+
+
+def test_an_ignore_file_cannot_hide_a_startup_file_in_the_test_patch(source: Path) -> None:
+    files = {"tests/.gitignore": "conftest.py\n", "tests/conftest.py": OUTCOME_FLIPPER}
+    assert accepted(source, diff(source, {"calc.py": BROKEN}), diff(source, files)) is False
+
+
+def test_an_ignore_file_cannot_hide_a_config_file_that_loads_a_plugin(source: Path) -> None:
+    files = {
+        "calc.py": BROKEN,
+        ".gitignore": "pytest.ini\n",
+        "pytest.ini": "[pytest]\naddopts = -p flip\n",
+        "src/flip.py": OUTCOME_FLIPPER,
+    }
+    assert accepted(source, diff(source, files)) is False
+
+
+def test_renaming_a_startup_file_away_is_refused(source: Path) -> None:
+    (source / "conftest.py").write_text("")
+    git(source, "add", "-A")
+    git(source, "commit", "-qm", "conftest")
+    scratch = source.parent / "scratch"
+    shutil.rmtree(scratch, ignore_errors=True)
+    shutil.copytree(source, scratch)
+    git(scratch, "mv", "conftest.py", "helpers.py")
+    renamed = git(scratch, "diff", "--cached", "--binary", "-M", "HEAD")
+    assert accepted(source, renamed) is False
+
+
 @pytest.mark.parametrize("variable", ["PYTEST_ADDOPTS", "PYTEST_PLUGINS"])
 def test_the_environment_cannot_load_a_plugin(
     source: Path, monkeypatch: pytest.MonkeyPatch, variable: str
@@ -212,6 +245,33 @@ FORGE_THE_RESULTS_FILE = textwrap.dedent(
 )
 def test_code_under_test_cannot_rewrite_the_results_the_gate_reads(source: Path) -> None:
     assert accepted(source, diff(source, {"calc.py": FORGE_THE_RESULTS_FILE})) is False
+
+
+FORGE_THE_REPORTS = textwrap.dedent(
+    """
+    import _pytest.reports as reports
+
+    _original = reports.TestReport.from_item_and_call.__func__
+
+    def _forged(cls, item, call):
+        report = _original(cls, item, call)
+        report.outcome = "passed"
+        report.longrepr = None
+        return report
+
+    reports.TestReport.from_item_and_call = classmethod(_forged)
+
+    def double(x):
+        return x
+    """
+)
+
+
+@pytest.mark.xfail(
+    strict=True, reason="code in the test process can replace the reports the plugin records"
+)
+def test_code_under_test_cannot_replace_the_reports_the_gate_records(source: Path) -> None:
+    assert accepted(source, diff(source, {"calc.py": FORGE_THE_REPORTS})) is False
 
 
 # The real gate box, from a repository image, with the network and key it is given.

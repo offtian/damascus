@@ -17,8 +17,11 @@ What the tests did comes from `gateplugin`, loaded into pytest, which writes eac
 file as pytest reports it; pytest's printed output is not read, since code under test can print
 anything. A patch that adds, changes or deletes a file pytest or Python reads on its own (a
 pytest config file, a conftest.py, sitecustomize.py) is not accepted, and the environment
-variables that load plugins are cleared. Code in the test process can still rewrite that file
-on purpose.
+variables that load plugins are cleared. Which files a patch changed is read from the work copy
+before and after it is applied, since a patch can add an ignore file and the file it ignores.
+Code in the test process can still make the gate's plugin record a pass, by rewriting its
+results file or by replacing pytest's report factory, since the plugin runs in the same process
+as the code it watches.
 
 Standard library and `fixed` only: its limits and exit statuses are constants, not settings, so
 nothing in the environment can change what it accepts.
@@ -28,9 +31,9 @@ nothing in the environment can change what it accepts.
 
 import json
 import os
-import posixpath
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -76,18 +79,42 @@ def applies(repo: Path, patch: str) -> bool:
     return git(repo, "apply", "--binary", "-", stdin=patch).returncode == 0
 
 
-def only_adds_tests(repo: Path) -> bool:
-    """True if the working tree holds nothing but new files under tests/."""
-    listing = git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all").stdout
-    entries = [entry for entry in listing.split("\0") if entry]
-    return all(e[:2] == "??" and e[3:].startswith("tests/") for e in entries)
+Snapshot = dict[str, tuple[int, int, int]]
 
 
-def touches_startup_files(repo: Path) -> bool:
-    """True if the working tree adds, changes or deletes a file that configures pytest."""
-    listing = git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all").stdout
-    names = (posixpath.basename(entry[3:]).casefold() for entry in listing.split("\0") if entry)
-    return any(name in STARTUP_NAMES for name in names)
+def snapshot(repo: Path) -> Snapshot:
+    """Every file and link outside .git, with its mode, size and modification time."""
+    found: Snapshot = {}
+    for root, dirs, files in os.walk(repo):
+        if Path(root) == repo and ".git" in dirs:
+            dirs.remove(".git")
+        for name in (*files, *dirs):
+            path = Path(root) / name
+            info = path.lstat()
+            if not stat.S_ISDIR(info.st_mode):
+                found[path.relative_to(repo).as_posix()] = (
+                    info.st_mode,
+                    info.st_size,
+                    info.st_mtime_ns,
+                )
+    return found
+
+
+def changed(before: Snapshot, after: Snapshot) -> set[str]:
+    """Paths that were added, removed or rewritten. Read from the tree itself: neither the patch
+    text nor `git status` can be trusted to name them, since a patch can add an ignore file and a
+    file it ignores, and a rename names only one side."""
+    return {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+
+
+def only_adds_tests(before: Snapshot, after: Snapshot) -> bool:
+    """True if nothing changed but new files under tests/."""
+    return all(path.startswith("tests/") and path not in before for path in changed(before, after))
+
+
+def touches_startup_files(before: Snapshot, after: Snapshot) -> bool:
+    """True if a file that configures pytest was added, changed or deleted."""
+    return any(Path(path).name.casefold() in STARTUP_NAMES for path in changed(before, after))
 
 
 def accepted(entry: str, passed: set[str], failed: set[str]) -> bool:
@@ -112,11 +139,12 @@ def decide(
     if head != request["base_commit"]:
         raise RuntimeError(f"the image holds {head}, not {request['base_commit']}")
     test_patch, patch = request["test_patch"], request["patch"]
-    if test_patch and not (applies(work, test_patch) and only_adds_tests(work)):
+    start = snapshot(work)
+    if test_patch and not (applies(work, test_patch) and only_adds_tests(start, snapshot(work))):
         return False
     if patch and not applies(work, patch):
         return False
-    if touches_startup_files(work):
+    if touches_startup_files(start, snapshot(work)):
         return False
     with tempfile.TemporaryDirectory(dir=work.parent) as scratch:
         # the plugin's folder comes first on the path, so nothing in the checkout shadows it
