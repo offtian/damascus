@@ -56,6 +56,11 @@ class Settings(BaseSettings):
         default=120_000, gt=0
     )  # of the compressed request (128 KiB limit)
 
+    # The orchestrator.
+    max_send_backs: int = Field(
+        default=2, ge=0
+    )  # attempts sent back and tried again before the ticket goes back to the human
+
     # The orchestrator's waits.
     box_grace_seconds: int = Field(
         default=300, ge=0
