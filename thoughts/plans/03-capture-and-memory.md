@@ -13,7 +13,7 @@ Ticked means built and checked; the note says what is still missing.
 - [ ] 1.3 Embedding model `APPROVED`
 - [x] 2.1 TracingProcessor to event writer, with secret scan `AUTONOMOUS`: event writer; not yet fed by a box run
 - [x] 2.2 Deterministic tool-failure classifier `AUTONOMOUS`: classifier; not yet called by anything
-- [ ] 2.3 Ingest factory and human signals `AUTONOMOUS`
+- [x] 2.3 Ingest factory and human signals `AUTONOMOUS`: outcome rows and the merged-head rule; not yet called by the workflow
 - [ ] 3.1 Reimplement the MKG extractor design (no code copied), or adopt the SDK's sandbox Memory if the spike wins `AUTONOMOUS`
 - [ ] 3.2 Safety and consistency gate, guards on every candidate `AUTONOMOUS`
 - [ ] 3.3 Recall and packaging `AUTONOMOUS`
@@ -97,7 +97,7 @@ Ticked means built and checked; the note says what is still missing.
 
 #### 2.3 Ingest factory and human signals
 
-- **Status:** Not built
+- **Status:** Built
 - **Gate:** \[AUTONOMOUS\]
 - **Goal:** Store gate verdicts, send-backs, Slack corrections and GitHub outcomes (Plan 2 Phase 3) as `session_outcomes`, including whether you added commits before merging
 - **In and out:** In: Plan 1 and Plan 2 events. Out: outcome rows
