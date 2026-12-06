@@ -140,3 +140,16 @@ def test_a_model_with_no_price_is_compared_in_tokens(tmp_path: Path) -> None:
     )
     assert dearer.low > 0
     assert not dearer.promote
+
+
+def test_a_trial_with_no_model_usage_does_not_stop_the_report(tmp_path: Path) -> None:
+    ids = _ids(20)
+    off = _job(tmp_path, "off", {t: float(i < 5) for i, t in enumerate(ids)})
+    on = _job(tmp_path, "on", {t: float(i < 15) for i, t in enumerate(ids)})
+    for trial in (tmp_path / "on").glob("t0__*/result.json"):
+        data = json.loads(trial.read_text())
+        data["agent_result"]["model_usage"] = None  # Harbor writes this before a trajectory
+        trial.write_text(json.dumps(data))
+    kept = read_job(on)
+    assert kept["damascus/t0"].cost is None
+    assert compare(read_job(off), kept).cost_basis == "tokens"

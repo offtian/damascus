@@ -61,7 +61,7 @@ class _AgentResult(BaseModel):
     cost_usd: float | None = None
     n_input_tokens: int | None = None
     n_output_tokens: int | None = None
-    model_usage: dict[str, _Usage] = {}
+    model_usage: dict[str, _Usage] | None = None  # Harbor writes null before a trajectory
 
 
 class _TrialResult(BaseModel):
@@ -84,7 +84,11 @@ def read_job(job: Path) -> dict[str, Trial]:
             continue
         agent = result.agent_result or _AgentResult()
         # Harbor writes 0.0 at the top when the per-model prices are unknown, so read those
-        prices = [u.cost_usd for u in agent.model_usage.values()] or [agent.cost_usd]
+        # and a null there means no model was seen, so the total says nothing
+        if agent.model_usage is None:
+            prices = [None]
+        else:
+            prices = [u.cost_usd for u in agent.model_usage.values()] or [agent.cost_usd]
         cost = None if None in prices else sum(p for p in prices if p is not None)
         tokens = None
         if agent.n_input_tokens is not None and agent.n_output_tokens is not None:
