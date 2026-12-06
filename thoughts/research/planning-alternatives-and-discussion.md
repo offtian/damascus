@@ -123,7 +123,7 @@ Each is still undecided unless it says otherwise. The step that gates it is in b
 - **Local container runtime** [spike 1.3c]: Docker Desktop, OrbStack or Apple's `container`. Docker Desktop passed the network checks; the other two were not installed, so untested.
 - **Baseline agents offline** [spike 1.3b]: answered, both mini-swe-agent and OpenHands CLI run with only the relay reachable (see `box-and-tool-call-spikes.md`).
 - **Max send-backs per ticket** [step 3.3]: default proposed is 2.
-- **CODEOWNERS on protected paths** [step 2.6]: whether to add it is open.
+- **CODEOWNERS on protected paths** [step 2.6]: decided: not now (T29).
 
 ### Plan 2
 - **Slack workspace and GitHub owner for the apps** (T8): which personal workspace and account. Phase 1 cannot start without it.
