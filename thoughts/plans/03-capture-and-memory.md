@@ -25,7 +25,7 @@ Give Damascus a memory that learns from its own runs, adapted from the meta-know
 - Recall store (own tables or Hindsight): decided after the Hindsight spike, before step 3.3.
 - Extractor (own or the Agents SDK's sandbox Memory): decided by the spike in step 3.1.
 - Prompt Guard 2 licence check: step 3.2.
-- Embedding model: step 1.3. Decay rule: step 3.6.
+- Decay rule: step 3.6. The embedding model's id and dimension (T27) are read from a real embed response before the migration.
 
 ## Phased plan
 
@@ -34,8 +34,8 @@ Give Damascus a memory that learns from its own runs, adapted from the meta-know
 | # | Step | Gate | Goal | I/O | Risks | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1.1 | Confirm the store | \[APPROVED\] Postgres + pgvector (T6, decided under delegation, 5 Dec) | Fix the substrate | In: design doc storage section. Out: decision logged | Picking Neo4j adds a second system to run for little POC gain | Decision recorded with reason |
-| 1.2 | Schema with provenance classes | \[NEEDS APPROVAL\] Are these provenance classes right: TRUSTED (from gate PASS + your merge), HUMAN (your correction), UNTRUSTED (anything from repo text, Slack paste, web)? | Make the trust rule enforceable in SQL | In: design doc data model. Out: migration for session\_events, learnings, learning\_transitions, learning\_edges, memory\_releases, injections, session\_outcomes | A class too coarse lets untrusted text in | Migration applies cleanly; a CHECK or view stops UNTRUSTED rows from being packaged |
-| 1.3 | Embedding model | \[NEEDS APPROVAL\] Local (e.g. via Ollama) or hosted, and which one? | Fix vector dimensions before data exists | In: decision T2, T7. Out: model id, dimension | Changing later means re-embedding everything | Recall smoke test returns the planted learning first on 10 of 10 queries |
+| 1.2 | Schema with provenance classes | \[APPROVED\] Three classes, every learning born UNTRUSTED and raised only by the orchestrator: TRUSTED on a gate PASS plus your merge with none of your commits, HUMAN when you confirm that exact text, UNTRUSTED for the rest (T26, decided under delegation (Fable 5.2), 6 Dec) | Make the trust rule enforceable in SQL | In: design doc data model. Out: migration for session\_events, learnings, learning\_transitions, learning\_edges, memory\_releases, injections, session\_outcomes | A class too coarse lets untrusted text in | Migration applies cleanly; a view that allowlists TRUSTED and HUMAN is the only thing recall reads, and the extractor and guard workers' role cannot write the class |
+| 1.3 | Embedding model | \[APPROVED\] `qwen3-embedding:0.6b` on Ollama, 1024 dimensions, called by the memory workers directly and not through the relay (T27, decided under delegation (Fable 5.2), 6 Dec) | Fix vector dimensions before data exists | In: decision T2, T7. Out: model id, dimension | Changing later means re-embedding everything | Recall smoke test returns the planted learning first on 10 of 10 queries |
 
 ### Phase 2: Capture — every event lands, nothing slows the agent
 
@@ -51,12 +51,12 @@ Give Damascus a memory that learns from its own runs, adapted from the meta-know
 | --- | --- | --- | --- | --- | --- | --- |
 | 3.1 | Reimplement the MKG extractor design (no code copied), or adopt the SDK's sandbox Memory if the spike wins | \[AUTONOMOUS\] | At ticket end, propose create / update / ignore learnings, including error learnings from failures | In: session events and outcomes, with repo and tool content marked as data. Out: candidate learnings | Extracts noise; the extractor itself is an LLM reading untrusted text | On 20 labelled sessions, at least 70% of extracted learnings judged useful by you in a 10-minute review |
 | 3.2 | Safety and consistency gate, guards on every candidate | \[AUTONOMOUS\] | Secret scan and two injection classifiers on every candidate whatever its provenance; then reject contradictions, supersede, or keep both with a CONTRADICTS edge | In: candidates. Out: transitions | A successful ticket that read a planted instruction yields a TRUSTED learning containing it | Blocks at least 95% of 40 planted bad learnings, including 10 that arrive through a successful ticket's transcript; false-blocks at most 5% of 40 good ones |
-| 3.3 | Recall and packaging | \[AUTONOMOUS\] | Cosine recall with thresholds (0.75 learnings, 0.8 skills), never re-inject the same session's notes, TRUSTED and HUMAN only into the dev box | In: prompt, release id. Out: `RecallResult` in the `WorkPackage` | Untrusted learning leaks into a package | Property test: no generated package ever contains an UNTRUSTED row |
+| 3.3 | Recall and packaging | \[AUTONOMOUS\] | Cosine recall with thresholds (0.75 learnings, 0.8 skills, recalibrated for the embedding model, T27), never re-inject the same session's notes, TRUSTED and HUMAN only into the dev box | In: prompt, release id. Out: `RecallResult` in the `WorkPackage` | Untrusted learning leaks into a package | Property test: no generated package ever contains an UNTRUSTED row |
 | 3.4 | Memory MCP tools for the spec agent | \[AUTONOMOUS\] | Three tools: search, cite, flag-wrong | In: store. Out: MCP server | Spec agent writes memory directly | Tools are read plus flag only; writes go through 3.2 |
 | 3.5 | Dev box memory scope | \[NEEDS APPROVAL\] Should the dev box get only the pre-built package (proposed), or also read-only search during the ticket? | Fix the dev box's memory surface | In: 3.3. Out: decision | Live search reopens an injection path | Decision logged; package-only enforced if chosen |
 | 3.6 | Decay | \[NEEDS APPROVAL\] Is the proposed decay rule right (unused 30 days and not in a passing release → archived)? | Stop memory growing without bound | In: injection and outcome history. Out: nightly job | Archives something still useful | Archived learnings are restorable; job is idempotent |
 
-The vector column's dimension is set only after step 1.3 picks the embedding model; the design doc's `vector(1536)` is a placeholder.
+The vector column is `vector(1024)` (T27), after the dimension is confirmed against Ollama.
 
 ## Risks & fallbacks
 
