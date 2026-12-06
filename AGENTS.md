@@ -66,14 +66,33 @@ Everything runs on one Mac (M3 Max, 64 GB) with no hosting cost; the only spend 
 
 Open a pull request as ready for review once its work is done and `ruff`, `pyright` and `pytest` pass, and run `gh pr ready` on a draft of yours that reaches that point. Keep a PR as a draft only while work or a known failure remains, and say in its description what is left.
 
+## Working cycle
+
+Agents run the whole cycle without waiting for the user: pick the next step, implement it, open the PR, merge it, validate, and pick the next. The user is asked only at the stops listed below.
+
+1. **Pick.** Take the next unbuilt step in `thoughts/plans/00-overview.md` and its plan. Proceed on `[APPROVED]` and `[AUTONOMOUS]` steps. A `[NEEDS APPROVAL]` step is skipped, and the agent takes the next step that is not blocked on it. `[TBC]` information is never assumed.
+2. **Implement** on a branch in a worktree, test-first, with the checks from Commands passing locally.
+3. **Open the PR** against `main`, ready for review once the checks pass. Update the plan and `00-overview.md` in the same PR, so what the code does and what the plans say never differ.
+4. **Review.** Run an independent review of the diff (`/code-review`, or a reviewer subagent that is given the diff and not the author's conclusions). Fix every real finding and repeat until a review finds nothing, then push.
+5. **Merge** under the conditions below.
+6. **Validate.** After the merge, update the worktree to `main` and run `uv run ruff check .`, `uv run ruff format --check .`, `uv run pyright` and `uv run pytest`, plus whatever the step itself says to run (a box run, an eval). If main is broken, revert the merge through a new PR at once, and merge the revert under the same conditions, before any further work.
+7. **Report and continue.** Say what merged, what was validated and what is next, then start the next step.
+
+Stop and ask the user, with the one question that unblocks the work, when:
+
+- every remaining step is `[NEEDS APPROVAL]`, `[TBC]` or blocked on something only the user can supply (an account, a key, an installation);
+- a change would touch a protected path, `docs/`, `AGENTS.md` or `CLAUDE.md`, or any gate marker;
+- a review finding or a failing check cannot be fixed within the step after two honest attempts;
+- an action is outward-facing or hard to undo beyond a branch and a PR on this repository (spending money, messaging people, changing repository or account settings, creating credentials).
+
 ## Merging
 
-Merging is the user's by default. An agent may merge a pull request only when every condition below holds; otherwise it leaves the PR for the user.
+An agent may merge a pull request when every condition below holds. If any fails, it leaves the PR for the user and says which.
 
-- Every changed file is under `thoughts/`. Nothing in `docs/`, `src/`, `tests/`, `spikes/`, `scripts/`, `.github/`, `AGENTS.md` or `CLAUDE.md`, and no protected path.
-- The diff does not add, remove or change a gate marker (`[APPROVED]`, `[NEEDS APPROVAL]`, `[AUTONOMOUS]`, `[TBC]`) in any plan.
-- The base branch is not `main`.
-- Every required check has passed (`gh pr checks` shows none failing or pending) and the PR has no unresolved review comments.
-- The merge is a plain merge commit from `gh pr merge --merge`: no `--admin`, no bypass of branch protection, no force-push.
+- The diff touches no protected path, nothing in `docs/`, and neither `AGENTS.md` nor `CLAUDE.md`. Those define what passing means, what was decided and how agents behave, so a change to them is the user's alone, however small.
+- The diff does not add, remove or change a gate marker (`[APPROVED]`, `[NEEDS APPROVAL]`, `[AUTONOMOUS]`, `[TBC]`) in any plan. Only the user changes a gate.
+- The step the PR builds is `[APPROVED]` or `[AUTONOMOUS]`.
+- Every required check has passed (`gh pr checks` shows none failing or pending), the independent review from step 4 of the cycle found nothing left to fix, and the PR has no unresolved review comments.
+- The merge is a plain merge commit from `gh pr merge --merge`: no `--admin`, no bypass of branch protection, no force-push, no edit of branch protection or workflow settings to make a check pass.
 
-An agent that runs under a rule against merging, such as a background job, still does not merge; this section only records what the user allows.
+A runtime that forbids an agent to merge, such as a background job whose own rules say so, takes precedence: that agent opens the PR, reports it ready, and leaves the merge. The next agent without that restriction, or the user, merges it.
