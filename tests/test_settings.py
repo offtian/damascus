@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from damascus import fixed, settings
+from damascus import boxes, fixed, settings
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "damascus"
@@ -93,6 +93,11 @@ def test_a_box_reads_back_the_values_it_was_given(monkeypatch: pytest.MonkeyPatc
     for name, value in settings.box_env(sent).items():
         monkeypatch.setenv(name, value)
     assert settings.Settings() == sent
+
+
+def test_a_box_cannot_be_given_another_relay_key() -> None:
+    with pytest.raises(ValueError, match="DAMASCUS_RELAY_KEY"):
+        boxes.start("b", "image", [], ["m"], env={"DAMASCUS_RELAY_KEY": "mine"})
 
 
 def test_settings_cannot_be_changed_after_they_are_read() -> None:

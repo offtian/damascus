@@ -69,11 +69,14 @@ def start(
     """Start a box and return its container id. No host folder or Docker socket is mounted.
 
     `env` is set in the box next to its relay key; it must not hold a secret of the caller's.
+    Naming the relay key is refused, since Docker would let the later value replace the minted one.
 
     A box that uses a local model is refused while MAX_LOCAL_BOXES are already running.
     A box that uses a hosted model gets a key capped at what is left of the month's budget,
     and is refused once nothing is left.
     """
+    if "DAMASCUS_RELAY_KEY" in (env or {}):
+        raise ValueError("env may not set DAMASCUS_RELAY_KEY; the backend mints it")
     local = any(m not in HOSTED_MODELS for m in models)
     if any(m in HOSTED_MODELS for m in models):
         left = MONTHLY_BUDGET_USD - month_spend()
