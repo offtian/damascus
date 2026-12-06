@@ -86,9 +86,9 @@ def add_outcome(conn: Conn, **flags: bool | None) -> UUID:
     session = uuid4()
     values = {"gate_passed": True, "merged": True, "human_commits": False} | flags
     conn.execute(
-        "insert into session_outcomes (session_id, success, gate_passed, merged, human_commits)"
-        " values (%s, true, %s, %s, %s)",
-        (session, values["gate_passed"], values["merged"], values["human_commits"]),
+        "insert into session_outcomes (session_id, ticket_id, spec_revision, success,"
+        " gate_passed, merged, human_commits) values (%s, %s, 1, true, %s, %s, %s)",
+        (session, uuid4(), values["gate_passed"], values["merged"], values["human_commits"]),
     )
     return session
 
