@@ -6,7 +6,7 @@ This file provides guidance to coding agents working in this repository.
 
 Damascus is a self-improving agent harness: a software factory that turns a Slack request into a reviewed pull request, with a learning loop on top. Where the work stands is kept in `thoughts/plans/00-overview.md`, not here.
 
-Plan steps carry gates. Do not write code for a step marked `[NEEDS APPROVAL]` until the user has answered the question on it; `[APPROVED]` and `[AUTONOMOUS]` steps can proceed.
+Plan steps carry gates. Do not write code for a step marked `[NEEDS APPROVAL]` until its question has been answered, by the user or under delegation (see Deciding a gate); `[APPROVED]` and `[AUTONOMOUS]` steps can proceed.
 
 ## Commands
 
@@ -70,7 +70,7 @@ Open a pull request as ready for review once its work is done and `ruff`, `pyrig
 
 Agents run the whole cycle without waiting for the user: pick the next step, implement it, open the PR, merge it, validate, and pick the next. The user is asked only at the stops listed below.
 
-1. **Pick.** Take the next unbuilt step in `thoughts/plans/00-overview.md` and its plan. Proceed on `[APPROVED]` and `[AUTONOMOUS]` steps. A `[NEEDS APPROVAL]` step is skipped, and the agent takes the next step that is not blocked on it. `[TBC]` information is never assumed.
+1. **Pick.** Take the next unbuilt step in `thoughts/plans/00-overview.md` and its plan. Proceed on `[APPROVED]` and `[AUTONOMOUS]` steps. Resolve a `[NEEDS APPROVAL]` question or a `[TBC]` item that blocks the next step as described in Deciding a gate, then proceed. `[TBC]` information is never assumed.
 2. **Implement** on a branch in a worktree, test-first, with the checks from Commands passing locally.
 3. **Open the PR** against `main`, ready for review once the checks pass. Update the plan and `00-overview.md` in the same PR, so what the code does and what the plans say never differ.
 4. **Review.** Run an independent review of the diff (`/code-review`, or a reviewer subagent that is given the diff and not the author's conclusions). Fix every real finding and repeat until a review finds nothing, then push.
@@ -80,18 +80,28 @@ Agents run the whole cycle without waiting for the user: pick the next step, imp
 
 Stop and ask the user, with the one question that unblocks the work, when:
 
-- every remaining step is `[NEEDS APPROVAL]`, `[TBC]` or blocked on something only the user can supply (an account, a key, an installation);
-- a change would touch a protected path, `docs/`, `AGENTS.md` or `CLAUDE.md`, or any gate marker;
+- every remaining step is blocked on something only the user can supply (an account, a key, an installation) or on a decision the delegation below does not cover;
+- a change would touch a protected path, `AGENTS.md` or `CLAUDE.md`, or would change a gate marker or `docs/` in any way other than recording a delegated decision;
 - a review finding or a failing check cannot be fixed within the step after two honest attempts;
 - an action is outward-facing or hard to undo beyond a branch and a PR on this repository (spending money, messaging people, changing repository or account settings, creating credentials).
+
+## Deciding a gate
+
+The user has delegated every `[NEEDS APPROVAL]` question and every `[TBC]` item to the most capable model available, currently Fable 5.2 (`model: "fable"` on the Agent tool), to decide in the user's interest. The agent does not decide these itself and does not wait for the user.
+
+1. **Brief a fresh subagent.** Give it the question as written on the step, the options with their costs and what each changes, the facts found in the repo and `docs/prd.md`, and the user's stated aims (a self-improving factory that runs on one Mac with no hosting cost and spends only on hosted tokens). Do not give it the agent's own preferred answer, so it is not anchored. Ask for a recommendation, the reasoning, what would change it, and what it is least sure of.
+2. **Take its decision** unless it asks for something the user alone can give (an account, a key, a personal preference nobody can infer) or the decision is outside the delegation below.
+3. **Record it** where the question was asked: change the marker to `[APPROVED]` (or fill in the `[TBC]` item) with the answer, the date and "decided under delegation (Fable 5.2)", as T4, T6 and T7 are in `docs/decisions.md`; add or update the T-number there and in every plan that cites it. Put the reasoning and the doubts in `docs/decisions.md`, so the user can overturn it later.
+
+The delegation does not cover: spending beyond a cap already in `docs/decisions.md` (the $50 a month hosted budget), anything that gives a model or box a credential or a route out, relaxing a trust boundary or a protected path, a decision to stop or change course at POC Gate 1 (Plan 4 step 3.3), or an action that is outward-facing or hard to undo. Those wait for the user. The user can overturn any delegated decision at any time, and the next agent follows the overturned decision.
 
 ## Merging
 
 An agent may merge a pull request when every condition below holds. If any fails, it leaves the PR for the user and says which.
 
-- The diff touches no protected path, nothing in `docs/`, and neither `AGENTS.md` nor `CLAUDE.md`. Those define what passing means, what was decided and how agents behave, so a change to them is the user's alone, however small.
-- The diff does not add, remove or change a gate marker (`[APPROVED]`, `[NEEDS APPROVAL]`, `[AUTONOMOUS]`, `[TBC]`) in any plan. Only the user changes a gate.
-- The step the PR builds is `[APPROVED]` or `[AUTONOMOUS]`.
+- The diff touches no protected path, and neither `AGENTS.md` nor `CLAUDE.md`. Those define what passing means and how agents behave, so a change to them is the user's alone, however small.
+- The diff changes `docs/` and gate markers only to record a decision taken under Deciding a gate: `[NEEDS APPROVAL]` or `[TBC]` becoming `[APPROVED]` or an answer, with the date and "decided under delegation". It never removes a gate that nobody answered, and never loosens one the user set.
+- The step the PR builds is `[APPROVED]` or `[AUTONOMOUS]`, including by delegation.
 - Every required check has passed (`gh pr checks` shows none failing or pending), the independent review from step 4 of the cycle found nothing left to fix, and the PR has no unresolved review comments.
 - The merge is a plain merge commit from `gh pr merge --merge`: no `--admin`, no bypass of branch protection, no force-push, no edit of branch protection or workflow settings to make a check pass.
 
