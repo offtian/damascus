@@ -18,7 +18,7 @@ Plan 1 Phase 1 (contracts and spikes). Each step's gate and answer are in [Plan 
 | Plan 1 2.3 box run and reaper | Built and merged on the harness branch: hardened boxes, 60-minute deadline, reaper revokes keys |
 | Plan 1 2.5 concurrency and spend guard | Built: `boxes.start` allows 2 local-model boxes at once (waits or refuses) and caps a hosted key at what is left of $50 for the month, read from the relay's spend log |
 | Plan 1 2.1 box image build | Built: `damascus.images` builds an image per (repo, commit); the suite passes at build and offline with identical results, and the token is in no layer. No Postgres sidecar yet, as no test needs one |
-| Plan 1 2.4 dev worker loop | Waits on Plan 4 0.4: whether to build the loop or wrap an existing agent depends on the Phase 0 result |
+| Plan 1 2.4 dev worker | Wrap mini-swe-agent (T25, 6 Dec, decided under delegation on priors). Open: how its trajectory file feeds capture (Plan 3 step 2.1) |
 | Plan 4 1.2 eval set | `damascus.evalset` written; full run in progress |
 
 ## How to use these plans
@@ -71,7 +71,7 @@ Why it is acceptable for the POC: the only repo is your own Damascus repo, input
 | 4. Outcome gate and evals | Phase 0 memory pre-experiment, replay suite, baselines, releases, Gate 1 | Now (mine tasks, then Phase 0) | Plan 1 Phase 2 (via Phase 0), Gate 1, Plan 5 |
 | 5. MVP expansion | Notion, Obsidian, research box, more reviewers, all boxes on Modal, vLLM, holdout | After Gate 1 go | MVP exit |
 
-Suggested order: run **Plan 4 steps 1.1 and 1.2 and Phase 0** (the memory pre-experiment) alongside **Plan 1 Phase 1** (contracts and spikes). Phase 0's result decides whether Plan 1 Phase 2 builds the dev loop as planned or wraps an existing coding agent. Make Plan 3's Phase 1 decisions alongside. Plan 2 Phase 1 (accounts) can also run in parallel because it is mostly approvals. Plan 3 Phase 2 capture waits for Plan 1's box lifecycle so there are real events to capture.
+Suggested order: run **Plan 4 steps 1.1 and 1.2 and Phase 0** (the memory pre-experiment) alongside **Plan 1 Phase 1** (contracts and spikes). Phase 0's result now decides only whether the memory loop continues, since the dev agent wraps an existing coding agent (T25). Make Plan 3's Phase 1 decisions alongside. Plan 2 Phase 1 (accounts) can also run in parallel because it is mostly approvals. Plan 3 Phase 2 capture waits for Plan 1's box lifecycle so there are real events to capture.
 
 ```mermaid
 flowchart LR
