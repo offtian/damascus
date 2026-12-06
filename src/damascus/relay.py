@@ -16,6 +16,7 @@ Standard library only: this file is the whole relay-proxy image.
 import http.client
 import json
 import os
+import urllib.error
 import urllib.request
 from collections.abc import Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -145,27 +146,47 @@ class Handler(BaseHTTPRequestHandler):
     do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = do_GET
 
 
-def mint_key(
-    seconds: int, budget_usd: float, models: Sequence[str], admin: str = "http://127.0.0.1:4000"
-) -> str:
-    """A key for `models` only, which expires after `seconds` and stops at `budget_usd` spent."""
+def _admin(path: str, body: dict[str, object], admin: str) -> dict[str, object]:
     request = urllib.request.Request(
-        f"{admin}/key/generate",
-        data=json.dumps(
-            {
-                "duration": f"{seconds}s",
-                "max_budget": budget_usd,
-                "models": list(models),
-                "allowed_routes": ["llm_api_routes"],
-            }
-        ).encode(),
+        f"{admin}{path}",
+        data=json.dumps(body).encode(),
         headers={
             "Authorization": f"Bearer {os.environ['LITELLM_MASTER_KEY']}",
             "Content-Type": "application/json",
         },
     )
     with urllib.request.urlopen(request, timeout=30) as reply:
-        return cast(dict[str, str], json.load(reply))["key"]
+        return cast(dict[str, object], json.load(reply))
+
+
+def mint_key(
+    seconds: int,
+    budget_usd: float,
+    models: Sequence[str],
+    alias: str | None = None,
+    admin: str = "http://127.0.0.1:4000",
+) -> str:
+    """A key for `models` only, which expires after `seconds` and stops at `budget_usd` spent.
+
+    `alias` names the key so `revoke_key` can delete it without holding it.
+    """
+    body: dict[str, object] = {
+        "duration": f"{seconds}s",
+        "max_budget": budget_usd,
+        "models": list(models),
+        "allowed_routes": ["llm_api_routes"],
+    }
+    if alias:
+        body["key_alias"] = alias
+    return cast(str, _admin("/key/generate", body, admin)["key"])
+
+
+def revoke_key(alias: str, admin: str = "http://127.0.0.1:4000") -> None:
+    try:
+        _admin("/key/delete", {"key_aliases": [alias]}, admin)
+    except urllib.error.HTTPError as error:
+        if error.code != 404:  # already gone
+            raise
 
 
 if __name__ == "__main__":
