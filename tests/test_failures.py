@@ -37,13 +37,14 @@ def test_every_class_but_other_has_samples() -> None:
     assert {s.kind for s in SAMPLES} == set(FailureClass) - {FailureClass.OTHER}
 
 
-def test_at_least_nine_in_ten_samples_are_labelled_correctly() -> None:
+def test_every_sample_is_labelled_correctly() -> None:
+    """The plan asks for nine in ten; the set has grown by the failures a review found."""
     wrong = [
         (s.output, s.kind, got)
         for s in SAMPLES
         if (got := classify(s.output, s.exit, timed_out=timed_out(s))) is not s.kind
     ]
-    assert len(wrong) <= len(SAMPLES) // 10, wrong
+    assert not wrong
 
 
 def test_a_dependency_install_that_cannot_reach_the_network_is_not_a_missing_package() -> None:
