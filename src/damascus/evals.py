@@ -6,7 +6,7 @@
 Model calls go from the sandbox to Inspect over the sandbox bridge, then from Inspect to the
 relay's LiteLLM on 127.0.0.1:4000 (OPENAI_BASE_URL, OPENAI_API_KEY). The sandbox has no
 network. The memory file reaches the agent as system instructions ahead of the task. Runs are
-capped by tokens and messages, not by wall clock.
+capped by model turns, not by tokens or wall clock.
 """
 
 import asyncio
@@ -87,6 +87,8 @@ def patch_scorer():
     async def score(state: TaskState, target: Target) -> Score:
         _ = target
         diff = await sandbox().exec(list(scoring.DIFF_COMMAND))
+        if not diff.success:
+            raise RuntimeError(f"could not read the agent's changes: {diff.stderr}")
         result = await asyncio.to_thread(
             scoring.score,
             Path(state.metadata["folder"]),
@@ -110,6 +112,7 @@ def memory_ab(memory: bool = False, limit: int | None = None) -> Task:
             env={"MSWEA_COST_TRACKING": "ignore_errors", "LITELLM_LOCAL_MODEL_COST_MAP": "True"},
         ),
         scorer=patch_scorer(),
-        token_limit=2_000_000,
-        message_limit=300,
+        # Turns, not tokens: a token cap would charge the memory text on every turn and so
+        # give the memory arm fewer turns. Tokens are recorded in the log either way.
+        turn_limit=100,
     )
