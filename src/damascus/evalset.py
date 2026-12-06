@@ -15,8 +15,10 @@ the `damascus-task:<pr>` image each one runs in.
 
 In a task, the agent's box joins only the internal network the relay is on. When the agent
 stops, its diff is saved as an artifact, and a verifier in a fresh copy of the image, with no
-network, scores it with the scorer copied in as tests/score.py. The hidden tests live only in
-the verifier's image, so the agent never sees them.
+network, scores it. Harbor builds the verifier's image from the task image, the scorer image and
+the hidden tests, so the agent never sees the tests and a scorer change needs no new export.
+Tasks whose base commits share a lockfile name one of those commits as `lock_commit`, so their
+images share one dependency install.
 """
 
 import argparse
@@ -45,7 +47,7 @@ RUNS = 3
 ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "data" / "validations.jsonl"
 TASKS = ROOT / "data" / "tasks"
-SCORER = ROOT / "src" / "damascus" / "scoring.py"
+SCORER_IMAGE = "damascus-scorer"
 HISTORY_IMAGE = "damascus-seed-history"
 MARKER = "@@outcomes "
 
@@ -331,7 +333,7 @@ _VERIFIER_COMPOSE = """services:
 
 
 def task_files(
-    result: Validation, title: str, body: str, patches: Mapping[str, str]
+    result: Validation, title: str, body: str, patches: Mapping[str, str], lock_commit: str
 ) -> dict[str, str]:
     """A Harbor task folder for one kept PR."""
     c = result.candidate
@@ -348,6 +350,7 @@ def task_files(
             "[metadata]",
             f'base_commit = "{c.base}"',
             f'merge_commit = "{c.merge}"',
+            f'lock_commit = "{lock_commit}"',
             f'merged_at = "{c.merged_at}"',
             f"merged_at_unix = {int(datetime.fromisoformat(c.merged_at).timestamp())}",
             "",
@@ -375,31 +378,37 @@ def task_files(
         "environment/docker-compose.yaml": _AGENT_COMPOSE,
         "solution/solution.patch": patches["solution"],
         "solution/solve.sh": '#!/bin/sh\nset -e\ngit apply "$(dirname "$0")/solution.patch"\n',
-        "tests/Dockerfile": f"FROM {image}\nCOPY . /tests\n",
+        "tests/Dockerfile": (
+            f"FROM {image}\nCOPY --from={SCORER_IMAGE} /score.py /tests/score.py\nCOPY . /tests\n"
+        ),
         "tests/docker-compose.yaml": _VERIFIER_COMPOSE,
         "tests/test.sh": "#!/bin/sh\nexec python /tests/score.py\n",
-        "tests/score.py": SCORER.read_text(),
         "tests/tests.patch": patches["tests"],
         "tests/expected.json": json.dumps(expected, indent=1) + "\n",
     }
 
 
 def task_images() -> None:
-    """Build every exported task's image. Docker's cache makes an unchanged one quick, and a
-    changed task stage reaches every image."""
+    """Build the scorer image and every exported task's image. Docker's cache makes an unchanged
+    one quick, and a changed Dockerfile stage reaches every image."""
+    _docker_build("--target=scorer", f"--tag={SCORER_IMAGE}")
     for folder in sorted(TASKS.iterdir()):
         task = tomllib.loads((folder / "task.toml").read_text())
-        base = task["metadata"]["base_commit"]
+        meta = task["metadata"]
         _docker_build(
             "--target=task",
-            f"--build-arg=LOCK_AT={base}",
-            f"--build-arg=BASE_COMMIT={base}",
+            f"--build-arg=LOCK_AT={meta['lock_commit']}",
+            f"--build-arg=BASE_COMMIT={meta['base_commit']}",
             f"--tag={task['environment']['docker_image']}",
         )
 
 
 def export() -> None:
     accepted = [v for v in load() if v.status is Status.ACCEPTED]
+    # the earliest base commit with each lockfile installs it for every task that shares it
+    lock_commit: dict[str, str] = {}
+    for v in sorted(accepted, key=lambda v: v.candidate.merged_at):
+        lock_commit.setdefault(v.candidate.lock, v.candidate.base)
     shutil.rmtree(TASKS, ignore_errors=True)
     written = 0
     for result in accepted:
@@ -419,7 +428,8 @@ def export() -> None:
             "solution": _git(*diff, ".", ":(exclude)tests"),
             "tests": _git(*diff, "tests"),
         }
-        for name, text in task_files(result, pr["title"], pr["body"] or "", patches).items():
+        files = task_files(result, pr["title"], pr["body"] or "", patches, lock_commit[c.lock])
+        for name, text in files.items():
             path = TASKS / f"openai-agents-python-{c.pr}" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
