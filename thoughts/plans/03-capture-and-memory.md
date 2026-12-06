@@ -16,17 +16,16 @@ Give Damascus a memory that learns from its own runs, adapted from the meta-know
 - **Secret scan at capture:** the secret scan runs at the event writer, before anything is stored or embedded, so nothing has to be scrubbed out of append-only partitions later.
 - **MKG design only, no code copied.** The meta-knowledge-graph repo has no licence, so we reimplement from its published design.
 - **Injection classifiers: Horizon-Labs guard plus Prompt Guard 2** (licence check pending). ProtectAI v2 and PIGuard are dropped for about 30% false positives on tool outputs. Classifiers are tripwires; the provenance rules and the offline box are the real defence.
+- **Store: Postgres + pgvector, not Neo4j** (T6).
+- **Extractor and gate models run locally on Ollama** through the relay (T7).
 - **Personal project on your Mac:** Postgres, the embedding model and (if T7 allows) the extractor run locally; nothing about the store needs multi-tenancy in the POC.
 
-## Key unresolved issues
+## Open items
 
-- **Store: Postgres + pgvector, not Neo4j** (decision T6, decided under delegation, 5 Dec).
-- **Recall store: own tables or Hindsight** \[TBC\] · spike Hindsight (MIT, pgvector) before step 3.3, then you decide; ours must still keep provenance, releases and the outcome hook.
-- **Extractor: our own, or the Agents SDK's sandbox Memory** \[TBC\] · spike in step 3.1: the SDK's Memory runs in the box as the candidate extractor, with the orchestrator gating its output and mounting only read-only releases.
-- **Prompt Guard 2 licence** \[TBC\] · needs a licence check before use · you, step 3.2.
-- **Embedding model** \[TBC\] · a small local model on Ollama, given all-local · you, step 1.3.
-- **Extractor and gate models: local on Ollama** through the relay (decision T7, decided under delegation, 5 Dec).
-- **Decay rule** \[TBC\] · default proposed: unused for 30 days and not in any passing release → archived · you, step 3.6.
+- Recall store (own tables or Hindsight): decided after the Hindsight spike, before step 3.3.
+- Extractor (own or the Agents SDK's sandbox Memory): decided by the spike in step 3.1.
+- Prompt Guard 2 licence check: step 3.2.
+- Embedding model: step 1.3. Decay rule: step 3.6.
 
 ## Phased plan
 

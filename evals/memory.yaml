@@ -1,0 +1,3 @@
+# The memory arm: the same job with the memory file appended to every task's instruction.
+extra_instruction_paths:
+  - evals/memory/openai-agents-python.md

@@ -7,7 +7,7 @@ Make every claim about Damascus measurable before it ships. Build a replay suite
 ## Confirmed decisions
 
 - **Eval-driven: no memory release or model swap goes live without a replay result.** Reason: the MKG gate checks consistency, not usefulness.
-- **Arms:** open weights + memory on, open weights + memory off, hosted model (at least as baseline), plus baseline agents: mini-swe-agent as the main baseline (it works with any model, including Ollama), OpenHands CLI as a strong-scaffold arm, and Codex CLI only with hosted models, since it now speaks only the Responses API. All arms run through Inspect AI with inspect\_swe. Tasks are stored in the Harbor format. Environments come from a hand-written Dockerfile (one image per lockfile), not RepoLaunch, which would add a model call per build (T10).
+- **Arms:** open weights + memory on, open weights + memory off, hosted model (at least as baseline), plus baseline agents: mini-swe-agent as the main baseline (it works with any model, including Ollama), OpenHands CLI as a strong-scaffold arm, and Codex CLI only with hosted models, since it now speaks only the Responses API. All arms run through Harbor, which is also the task format (T5). Environments come from a hand-written Dockerfile (one image per lockfile), not RepoLaunch, which would add a model call per build (T10).
 - **Graders score outcomes deterministically** (hidden tests pass, gate result, lint), not by LLM judgment, for the headline metric.
 - **Online holdout is deferred to MVP** (Plan 5): at single-user volume it cannot reach significance.
 - **Decided (Ollie, 5 Dec): all evals run locally on the M3 Max, no hosting cost.** Open-weights arms use Ollama; hosted and CLI arms spend provider tokens only. Long sweeps run overnight. Modal ($30 credit) is the later option if the schedule becomes the bottleneck.
@@ -18,14 +18,11 @@ Decided after the blind-spot audit:
 - **Walk-forward memory split.** Tasks are ordered by merge date. A task may only see learnings from runs on tasks whose PRs merged before its base commit, and never learnings from its own earlier runs. Memory is warmed on the older part of the seed repo's history and scored on the newer part, so memory volume does not depend on how often you use the factory.
 - **Fixture replay only for the dev agent.** Recorded replay goes off-script as soon as memory changes the first edit, so it only gates the spec agent, whose tools are read-only.
 - **Paired statistics with a stated minimum detectable effect** instead of a fixed 5-point threshold (step 3.1).
-- **Eval runs are capped by turns and tokens, not wall clock**, so slow hardware does not count as model failure.
+- **Eval runs are capped by turns, not by tokens or wall clock** (T16), so slow hardware does not count as model failure.
 - **Runs are keyed by model digest or dated snapshot**, not by tag or alias.
-- **Seed repo: `openai/openai-agents-python`**, mining only PRs merged after the models' training cutoffs.
+- **Seed repo: `openai/openai-agents-python`**, mining only PRs opened and merged after the models' training cutoffs (T18).
+- **Hosted baseline model and monthly token budget:** Claude Sonnet 5.5, capped at $50 a month (T4). No hosted call until you add a provider key and a cost estimate from local pilot runs is written down.
 - **Offline optimiser after Gate 1:** GEPA / gskill as the single optimiser for prompts and skills, trained on SWE-smith synthetic tasks, with mined PRs held out as the test set.
-
-## Key unresolved issues
-
-- **Hosted baseline model and monthly token budget:** Claude Sonnet 5.5, capped at $50 a month (decision T4, decided under delegation, 5 Dec). No hosted call until you add a provider key and a cost estimate from local pilot runs is written down.
 
 ## Local eval schedule
 
@@ -39,7 +36,7 @@ Decided after the blind-spot audit:
 | Gate 1 open-weights arms (memory on and off), 1 seed | 200 | 20 to 40 min | 2 | 35 to 65 hours, four to seven nights | $0 |
 | Extra seeds on tasks where arms disagree | about a third of the above |  |  | about one more week of nights | Mostly $0 |
 
-So all-local is workable: Phase 0 takes one or two evenings, and a full Gate 1 sweep takes roughly two to three weeks of overnight runs. Runs are capped by turns and tokens, not wall clock, so slower local inference does not count as model failure. The Mac must stay awake during runs. If the schedule becomes the bottleneck, the hosted and CLI arms are the easiest to move to Modal, at about $20 for one seed against your $30 credit.
+So all-local is workable: Phase 0 takes one or two evenings, and a full Gate 1 sweep takes roughly two to three weeks of overnight runs. Runs are capped by turns, not wall clock, so slower local inference does not count as model failure. The Mac must stay awake during runs.
 
 ## Phased plan
 
@@ -50,7 +47,7 @@ So all-local is workable: Phase 0 takes one or two evenings, and a full Gate 1 s
 | 0.1 | Approve the pre-experiment and its spend | \[APPROVED\] The experiment itself (5 Dec). \[APPROVED\] Its token budget: $50 a month (T4, decided under delegation, 5 Dec) | Test the riskiest assumption first (audit H1) | In: seed repo, mini-swe-agent, token cost estimate. Out: go/no-go on the spend | Delays factory work by a week | Cost estimate shown before running |
 | 0.2 | Build a curated memory file from older PRs | \[AUTONOMOUS\] **Drafted:** `evals/memory/openai-agents-python.md`, about 1,500 tokens (characters / 4), 61 cited PRs, all checked against the history before 1 Jul 2026. Awaiting your review. mini-swe-agent does not load `AGENTS.md`, so the memory arm gets the file in its prompt and both arms get the same checkout | An AGENTS.md-style file of conventions and pitfalls drawn only from PRs merged before the test window | In: seed repo history before the split date. Out: memory file, under 2,000 tokens | Leaks answers from the test window | Every line cites a PR merged before the split date |
 | 0.3 | Run mini-swe-agent with and without the file | \[AUTONOMOUS\] | Paired comparison on the newer tasks from step 1.2 | In: 30 to 50 tasks, local boxes on the Mac. Out: per-task solved / unsolved, both conditions | Too few tasks to see anything but a large effect | Same tasks, same model snapshot, same budget caps in both conditions |
-| 0.4 | Decide | \[NEEDS APPROVAL\] Given the paired result, continue the learning loop as planned, re-scope it (for example, wrap an existing coding agent and put the effort into memory), or stop? | Avoid building a factory for a loop that cannot help | In: 0.3 results. Out: decision logged | A null result on a small suite is weak evidence | Decision recorded with the confidence interval it rests on |
+| 0.4 | Decide | \[NEEDS APPROVAL\] Given the paired result, continue the memory loop as planned, re-scope it, or stop? (The dev loop is built either way, T25.) | Avoid building a factory for a loop that cannot help | In: 0.3 results. Out: decision logged | A null result on a small suite is weak evidence | Decision recorded with the confidence interval it rests on |
 
 Phase 0 needs step 1.1 and a first cut of step 1.2, so those two run first.
 
@@ -66,14 +63,15 @@ Phase 0 needs step 1.1 and a first cut of step 1.2, so those two run first.
 **Notes on Phase 1 steps:**
 
 - **Steps 1.1 and 1.2, eval boxes:** mount `/tmp` with `exec` and install `ps`. Some upstream tests write scripts to `/tmp` and run them, and the timings and validations above were taken that way. `spikes/box.sh` mounts `/tmp` without `exec`. With `--read-only`, add `--volume /repo` so the checkout is writable; the volume is removed with the box.
-- **Step 1.2, task folders:** `uv run python -m damascus.evalset build`, then `export`, writes Harbor task folders to `data/tasks/`, which git ignores. A folder has the PR title and description in `instruction.md`, the PR's test diff and the expected test ids in `tests/`, and the merged source diff in `solution/`. The task image is the parent commit without git history, since the history contains the fix, plus the dependencies locked at that commit. `tests/test.sh` is not written yet. It scores runs, so it is a grader (step 1.3) and a protected path.
+- **Step 1.2, task folders:** `uv run python -m damascus.evalset build`, then `export`, writes Harbor task folders to `data/tasks/`, which git ignores. A folder has the PR title and description in `instruction.md`, the PR's test diff and the expected test ids in `tests/`, and the merged source diff in `solution/`. The task image is the parent commit as one commit tagged `base`, without upstream history, since the history contains the fix, plus the locked dependencies, installed once per lockfile from the earliest base commit that has it (`lock_commit`); `evalset images` builds them. The agent's box joins only the relay's internal network. When it stops, its diff against `base` becomes an artifact, and a separate verifier with no network runs `src/damascus/scoring.py` (T15, a protected path), which Harbor copies in from the `damascus-scorer` image when it builds the verifier, so a scorer change needs no new export. The hidden tests are baked into the verifier's image only. `scripts/eval.sh` runs a job from `evals/job.yaml`; the memory arm adds `evals/memory.yaml`, which appends the memory file to each instruction.
+- **Phase 0, run caps:** each run stops after 100 mini-swe-agent steps (`evals/mini.yaml`); Harbor still scores a run that ends at the limit. There is no token cap, because a token cap would charge the memory text on every turn and give the memory arm fewer turns. Each turn resends the whole conversation, so a run can pass 2.5M total tokens. Before any hosted run, take tokens per run from the pilot logs and mint each run's relay key with a budget above the 100-turn worst case, so the turn cap ends runs rather than the budget. If that total breaks T4's $50 a month, lower the step limit for both arms. Harbor does not count a reward from a run the budget stopped. A failed run is logged as an error and the sweep carries on; the paired analysis drops a task from both arms if either arm errored.
 - **Step 1.2, test plans in descriptions:** many PR descriptions list the cases the tests check. They stay, because the PR description is the spec.
 
 ### Phase 2: Replay and releases — compare arms on equal terms
 
 | # | Step | Gate | Goal | I/O | Risks | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2.1 | Fixture replay runner on the Mac | \[AUTONOMOUS\] | Run any task keyed by (memory release, model digest, arm, seed) in a fresh local box, queued overnight | In: task bundles. Out: run records. Each task gets one Docker image built at its base commit (deps installed, tests run once), so every arm and seed starts from the identical offline state | Nondeterminism swamps differences; Mac sleeps mid-sweep | Same key re-run twice gives the same solved/unsolved result on at least 90% of tasks; runs capped by turns and tokens; an interrupted sweep resumes where it stopped |
+| 2.1 | Fixture replay runner on the Mac | \[AUTONOMOUS\] | Run any task keyed by (memory release, model digest, arm, seed) in a fresh local box, queued overnight | In: task bundles. Out: run records. Each task gets one Docker image built at its base commit (deps installed, tests run once), so every arm and seed starts from the identical offline state | Nondeterminism swamps differences; Mac sleeps mid-sweep | Same key re-run twice gives the same solved/unsolved result on at least 90% of tasks; runs capped by turns; an interrupted sweep resumes where it stopped |
 | 2.2 | Walk-forward memory builder | \[AUTONOMOUS\] | Build each task's memory release only from runs on tasks merged before its base commit | In: Plan 3 store, task merge dates. Out: per-task release ids | Leakage from the task's own runs or hidden-test failures | Property test: no task's release contains a learning from that task or from any later task |
 | 2.3 | Memory releases and rollback | \[AUTONOMOUS\] | Freeze a set of learnings as a release; point arms at a release id | In: Plan 3 store. Out: release table, rollback command | Live recall reads unreleased rows | Recall only ever reads the pinned release (test) |
 | 2.4 | Recorded replay for the spec agent only | \[AUTONOMOUS\] | Catch memory regressions in spec drafting, where tools are read-only and paths stay comparable | In: captured spec sessions. Out: regression report | Applying it to the dev agent flags everything | Used only for the spec agent; flags a planted harmful learning without flagging most clean runs |
@@ -94,7 +92,7 @@ Phase 0 needs step 1.1 and a first cut of step 1.2, so those two run first.
 | Open-weights arm solves almost nothing | Gate 1 decides on hosted dev steps with open weights for spec and review; memory effect measured on the hosted arm |
 | Local sweeps take too long (audit H5) | Start with 50 tasks for the local arms; 1 seed first; move the hosted and CLI arms to Modal ($30 credit) if needed |
 | Provider token spend runs away | Orchestrator stops hosted calls at the monthly token budget; smallest slice for frequent runs, full suite only before a promotion or Gate 1 |
-| Contamination: public repo PRs are in model training data | Mine only PRs after the models' training cutoffs; key runs by model digest |
+| Contamination: public repo PRs are in model training data | Mine only PRs opened after the models' training cutoffs; key runs by model digest |
 
 ## Overall acceptance criteria
 

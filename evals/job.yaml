@@ -1,0 +1,17 @@
+# The eval set run by mini-swe-agent on the local model, through the relay. The memory arm
+# layers evals/memory.yaml on top; scripts/eval.sh runs either. It names no tasks, because
+# Harbor appends layered dataset lists: a run adds --config evals/sample-40.yaml or --path.
+jobs_dir: data/jobs
+n_concurrent_trials: 1  # one local model serves every trial
+environment:
+  type: docker
+agents:
+  - name: mini-swe-agent
+    model_name: openai/qwen3.6:latest
+    base_url: http://relay:8080/v1
+    model_api_key_name: DAMASCUS_RELAY_KEY
+    # Harbor ignores base_url when a config file is given, unless the API format is set
+    model_api_format: openai_chat_completions
+    kwargs:
+      skip_install: true  # baked into the task image; the box cannot reach a package index
+      config_file: evals/mini.yaml

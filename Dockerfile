@@ -44,13 +44,62 @@ RUN mkdir /repo && git -C /seed archive "$BASE_COMMIT" | tar -x -C /repo
 FROM python:3.13-slim AS task
 RUN apt-get update && apt-get install -y --no-install-recommends git make procps \
     && rm -rf /var/lib/apt/lists/* && useradd --create-home box
+# mini-swe-agent in its own environment, so a box needs no network to install it. Harbor runs
+# it as `mini-swe-agent`. Releases newer than a week before this was added are ignored.
+RUN pip install --no-cache-dir uv==0.11.26 && uv venv -q /opt/mini \
+    && VIRTUAL_ENV=/opt/mini uv pip install -q --exclude-newer 2026-11-28 mini-swe-agent==2.2.3 litellm==1.111.0 \
+    && ln -s /opt/mini/bin/mini-swe-agent /usr/local/bin/mini-swe-agent
 COPY --from=seed /opt/venv /opt/venv
 COPY --from=seed-checkout --chown=box /repo /repo
 ENV PATH=/opt/venv/bin:$PATH PYTHONPATH=/repo/src
 USER box
 WORKDIR /repo
-# One commit with no upstream history, so a scorer can diff what an agent changed.
-RUN git init -q && git add -A && git -c user.name=base -c user.email=base@localhost commit -qm base
+# One commit, tagged base, with no upstream history, so a scorer can diff what an agent
+# changed even if the agent commits.
+RUN git init -q && git add -A && git -c user.name=base -c user.email=base@localhost commit -qm base && git tag base
+
+# The scorer alone. Each task's verifier image copies it in when Harbor builds that image, so a
+# change to the scorer reaches every task without exporting them again.
+FROM scratch AS scorer
+COPY src/damascus/scoring.py /score.py
+
+# A repository at one commit, ready for a box that has no network: dependencies installed from
+# the lockfile, the tools the tests download on first use already fetched, and the whole suite
+# run once with its result kept in the image. The GitHub token is a build secret read by the
+# clone step alone: it is in no layer, not in the clone's config, and not visible to the tests.
+# Needs the linux arm64 build of the Temporal CLI, which is what the orchestrator test starts.
+FROM python:3.13-slim AS repo
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates procps \
+    && rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir uv==0.11.26 \
+    && useradd --create-home box && git config --system --add safe.directory /repo
+ADD --checksum=sha256:2f748e9411b37c9cabb57f1f08e37765388c12b5534432c7aea28b593df9145d \
+    https://github.com/temporalio/cli/releases/download/v1.10.1/temporal_cli_1.10.1_linux_arm64.tar.gz /tmp/temporal.tgz
+RUN tar -xzf /tmp/temporal.tgz -C /usr/local/bin temporal && rm /tmp/temporal.tgz
+ARG REPO
+ARG COMMIT
+# One commit, tagged base, with no remote and no history, so a scorer can diff what an agent
+# changed even if the agent commits.
+RUN --mount=type=secret,id=github_token \
+    set -eu; export GIT_TERMINAL_PROMPT=0; \
+    if [ -s /run/secrets/github_token ]; then \
+      export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+        GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$(cat /run/secrets/github_token)" | base64 -w0)"; \
+    fi; \
+    git init -q /repo && git -C /repo fetch -q --depth 1 "https://github.com/$REPO" "$COMMIT" \
+    && git -C /repo checkout -q FETCH_HEAD && test "$(git -C /repo rev-parse HEAD)" = "$COMMIT" \
+    && git -C /repo tag base && mkdir /opt/venv /opt/baseline \
+    && chown -R box:box /repo /opt/venv /opt/baseline
+USER box
+WORKDIR /repo
+ENV PATH=/opt/venv/bin:$PATH UV_PROJECT_ENVIRONMENT=/opt/venv UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+# pyright fetches Node on first use; a wheel gives it a pinned one (a week-old cutoff) instead.
+RUN uv sync -q --frozen && uv pip install -q --python /opt/venv/bin/python --exclude-newer 2026-11-28 nodejs-wheel-binaries
+ENV PYRIGHT_PYTHON_GLOBAL_NODE=1
+RUN pyright --version
+# The suite must pass here, and the passing test ids are kept to compare with the offline run.
+RUN pytest -p no:cacheprovider -q -rA > /opt/baseline/pytest.txt \
+    || { cat /opt/baseline/pytest.txt; exit 1; }
+RUN git clean -qfdx
 
 # LiteLLM v1.111.0, pinned by digest and cosign-verified, with its config baked in so the
 # relay needs no host folder shared with Docker.

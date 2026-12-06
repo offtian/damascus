@@ -12,13 +12,12 @@ Let you build with the agent from a Slack thread: describe what you want, agree 
 - **The spec agent has no code execution and no write access**; it only drafts the spec the orchestrator turns into a ticket.
 - **Human corrections are a reward signal** for the learning loop (design doc, Gap 2).
 
-## Key unresolved issues
+## Open items
 
-- **Personal project** (Ollie, 5 Dec): personal Slack workspace and personal GitHub account. Before Phase 1, check that your employment contract's IP and outside-activity terms allow a personal project in this area, and keep firm code and notes out of it (audit H6). This is a check for you, not a blocker on design work.
-- **Slack workspace and GitHub owner for the apps** \[TBC\] (decision T8) · which personal workspace and account · you. **Phase 1 cannot start without it.**
-- **Who may talk to the bot** \[TBC\] · default proposed: only you, by Slack user id · you, step 1.2.
-- **Slack bot framework** \[TBC\] · the open source research recommends Bolt for Python in Socket Mode, inside the orchestrator only; not yet confirmed · you.
-- **Turnaround the POC needs** \[TBC\] · each round trip can take up to an hour of box time; if that is slower than doing the work yourself, usage drops and the loop starves (audit M3) · you: what time to first PR would make you actually use it?
+- Slack workspace and GitHub owner for the apps (T8). Phase 1 cannot start without it.
+- Employment contract check before Phase 1 (T3).
+- Allowlist: step 1.2. Bot framework: Bolt for Python in Socket Mode inside the orchestrator is proposed but not confirmed.
+- Target turnaround (time to first PR) is not set; it is tracked from day one (see Risks).
 
 ## Phased plan
 

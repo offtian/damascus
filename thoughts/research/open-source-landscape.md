@@ -2,7 +2,7 @@
 
 Dec 5, 2026 · @Ollie Tian
 
-> **Point-in-time research, kept as written.** The picks Ollie confirmed are in the [implementation overview](../plans/00-overview.md) (decision T10 and "Open source picks"). This report was written while a production deployment on EKS was still on the table. That direction has been dropped (personal project, all local), so the EKS, Agent Sandbox, Nitro, Airflow, Datadog and production-model rows describe options that are not planned. Where this report and the plans disagree, the plans win.
+> **Point-in-time research, kept as written.** The picks Ollie confirmed are in decision T10 in `docs/decisions.md`; the findings behind them are in [planning-alternatives-and-discussion.md](planning-alternatives-and-discussion.md). This report was written while a production deployment on EKS was still on the table. That direction has been dropped (personal project, all local), so the EKS, Agent Sandbox, Nitro, Airflow, Datadog and production-model rows describe options that are not planned. Where this report and the plans disagree, the plans win.
 
 The plan's direction holds: no open-source project does outcome-gated self-improvement for a coding factory, so that stays ours to build. But about ten components should be adopted instead of built, and seven findings change current decisions, led by LiteLLM's two 2026 supply-chain compromises, a durable workflow engine for the orchestrator, and Codex CLI dropping Chat Completions.
 

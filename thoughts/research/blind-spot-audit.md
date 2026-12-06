@@ -2,7 +2,7 @@
 
 Dec 5, 2026 · @Ollie Tian
 
-> **Point-in-time review, kept as written.** It audits the plans as they stood on 5 Dec 2026, before that day's changes. Every finding was accepted, and how each one changed the plans is in the [implementation overview](../plans/00-overview.md) under "Response to the blind-spot audit". Step numbers, T-numbers and figures quoted below (the 5-point threshold, 30 to 50 tasks, EKS) describe that earlier version, not the current plans.
+> **Point-in-time review, kept as written.** It audits the plans as they stood on 5 Dec 2026, before that day's changes. Every finding was accepted, and how each one changed the plans is in [planning-alternatives-and-discussion.md](planning-alternatives-and-discussion.md) under "Response to the blind-spot audit". Step numbers, T-numbers and figures quoted below (the 5-point threshold, 30 to 50 tasks, EKS) describe that earlier version, not the current plans.
 
 ## Bottom line
 

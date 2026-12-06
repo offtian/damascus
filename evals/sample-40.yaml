@@ -1,0 +1,47 @@
+# The 40 tasks both memory arms run, drawn at random with seed 0 from the 546 exported
+# on 6 Dec 2026. Layered after evals/job.yaml.
+datasets:
+  - path: data/tasks
+    task_names:
+      - damascus/openai-agents-python-3833
+      - damascus/openai-agents-python-3905
+      - damascus/openai-agents-python-3967
+      - damascus/openai-agents-python-4038
+      - damascus/openai-agents-python-4077
+      - damascus/openai-agents-python-4138
+      - damascus/openai-agents-python-4140
+      - damascus/openai-agents-python-4147
+      - damascus/openai-agents-python-4153
+      - damascus/openai-agents-python-4233
+      - damascus/openai-agents-python-4234
+      - damascus/openai-agents-python-4245
+      - damascus/openai-agents-python-4379
+      - damascus/openai-agents-python-4416
+      - damascus/openai-agents-python-4512
+      - damascus/openai-agents-python-4528
+      - damascus/openai-agents-python-4575
+      - damascus/openai-agents-python-4586
+      - damascus/openai-agents-python-4674
+      - damascus/openai-agents-python-4831
+      - damascus/openai-agents-python-4898
+      - damascus/openai-agents-python-4947
+      - damascus/openai-agents-python-5055
+      - damascus/openai-agents-python-5069
+      - damascus/openai-agents-python-5119
+      - damascus/openai-agents-python-5124
+      - damascus/openai-agents-python-5194
+      - damascus/openai-agents-python-5216
+      - damascus/openai-agents-python-5238
+      - damascus/openai-agents-python-5354
+      - damascus/openai-agents-python-5425
+      - damascus/openai-agents-python-5632
+      - damascus/openai-agents-python-6189
+      - damascus/openai-agents-python-6229
+      - damascus/openai-agents-python-6240
+      - damascus/openai-agents-python-6257
+      - damascus/openai-agents-python-6286
+      - damascus/openai-agents-python-6298
+      - damascus/openai-agents-python-6345
+      - damascus/openai-agents-python-6452
+n_concurrent_trials: 2  # boxes.MAX_LOCAL_BOXES. Runs end at the step cap, so a shared model
+                        # lengthens them without changing their results.
