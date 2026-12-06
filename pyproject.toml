@@ -33,8 +33,25 @@ include = ["src", "tests"]
 typeCheckingMode = "strict"
 
 [tool.ruff]
-line-length = 100
+line-length = 99
 extend-exclude = ["docs", "thoughts"]  # ruff would reformat Python snippets inside the Markdown
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W",  # pycodestyle and pyflakes (ruff's defaults, plus warnings)
+    "I",    # import order
+    "UP",   # modern syntax for the Python version in use
+    "B",    # likely bugs
+    "SIM",  # needless branching
+    "C4",   # comprehensions
+    "RET",  # return statements
+    "PTH",  # pathlib over os.path
+    "RUF",  # ruff's own checks
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["damascus"]
+combine-as-imports = true
 
 [tool.pytest.ini_options]
 # Python 3.13 skips .pth files that macOS has marked hidden, which has made the editable

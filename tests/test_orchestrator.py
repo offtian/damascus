@@ -214,7 +214,8 @@ def test_only_the_opened_pr_completes_the_ticket() -> None:
         (edit("src//damascus/./gate.py"), True),
         (edit("src/damascus/x/../gate.py"), True),
         (
-            '--- "a/src/damascus/g\\141te.py"\n+++ "b/src/damascus/g\\141te.py"\n@@ -1 +1 @@\n-a\n+b\n',
+            '--- "a/src/damascus/g\\141te.py"\n+++ "b/src/damascus/g\\141te.py"\n'
+            "@@ -1 +1 @@\n-a\n+b\n",
             True,
         ),
         (rename(GATE, "src/damascus/moved.py"), True),
