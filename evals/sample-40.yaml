@@ -43,4 +43,5 @@ datasets:
       - damascus/openai-agents-python-6298
       - damascus/openai-agents-python-6345
       - damascus/openai-agents-python-6452
-n_concurrent_trials: 2  # boxes.MAX_LOCAL_BOXES; runs end at the step cap, so sharing the model only slows them
+n_concurrent_trials: 2  # boxes.MAX_LOCAL_BOXES. Runs end at the step cap, so a shared model
+                        # lengthens them without changing their results.

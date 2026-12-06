@@ -77,7 +77,7 @@ def start(
         if left <= 0:
             raise BudgetExhausted(f"${MONTHLY_BUDGET_USD:.2f} a month is spent")
         # Each key's cap is checked on its own, so boxes started together can spend more than
-        # what is left of the month's budget. Reserve unspent key budgets if that starts to matter.
+        # what is left of the month's budget. Reserving each running key's unspent budget would close the gap.
         budget_usd = min(budget_usd, left)
     with _starting:  # count and run together, or two starts could both pass the count
         if local and _running_local() >= MAX_LOCAL_BOXES:

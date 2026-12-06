@@ -21,7 +21,7 @@ from damascus.boxes import HARDENING
 
 ROOT = Path(__file__).resolve().parents[2]
 LOGS = ROOT / "data" / "builds"
-# no network, and a writable copy of the checkout that goes with the box
+# No network, and /repo on an anonymous volume that is removed with the container.
 _OFFLINE = ("--network=none", "--volume=/repo", *HARDENING)
 _PASSED = re.compile(r"^PASSED (.+)$", re.MULTILINE)  # ids can hold spaces
 

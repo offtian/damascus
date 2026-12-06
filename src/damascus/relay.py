@@ -111,7 +111,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length") or 0)
-        if not 0 <= length <= MAX_BODY:  # a negative length would read until the box hangs up
+        # a negative length would make read() wait until the client closes the connection
+        if not 0 <= length <= MAX_BODY:
             return self._refuse(413, "body too large")
         body = self.rfile.read(length)
         path = self.path.split("?", 1)[0]
@@ -141,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(chunk)
                 self.wfile.flush()
         except OSError:
-            pass  # the reply has started, so no error reply can follow it
+            pass  # headers are already sent, so an error status can no longer be returned
         finally:
             conn.close()
 

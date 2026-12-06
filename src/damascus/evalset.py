@@ -360,7 +360,7 @@ def task_files(
             "memory_mb = 4096",
             "",
             "[agent]",
-            "timeout_sec = 3600  # no box outlives an hour",
+            "timeout_sec = 3600  # boxes are limited to one hour",
             "",
             "[verifier]",
             'environment_mode = "separate"',
@@ -389,8 +389,8 @@ def task_files(
 
 
 def task_images() -> None:
-    """Build the scorer image and every exported task's image. Docker's cache makes an unchanged
-    one quick, and a changed Dockerfile stage reaches every image."""
+    """Build the scorer image and every exported task's image. An unchanged image comes from
+    Docker's build cache in under a second; a changed Dockerfile stage is rebuilt for every task."""
     _docker_build("--target=scorer", f"--tag={SCORER_IMAGE}")
     for folder in sorted(TASKS.iterdir()):
         task = tomllib.loads((folder / "task.toml").read_text())
@@ -405,7 +405,7 @@ def task_images() -> None:
 
 def export() -> None:
     accepted = [v for v in load() if v.status is Status.ACCEPTED]
-    # the earliest base commit with each lockfile installs it for every task that shares it
+    # Tasks that share a lockfile install it from one commit: the earliest base commit that has it.
     lock_commit: dict[str, str] = {}
     for v in sorted(accepted, key=lambda v: v.candidate.merged_at):
         lock_commit.setdefault(v.candidate.lock, v.candidate.base)

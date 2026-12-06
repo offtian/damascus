@@ -22,7 +22,7 @@ CHAT: dict[str, object] = {
 
 
 def _up() -> bool:
-    """Whether the relay answers; if so its secrets are loaded, so keys can be minted."""
+    """True if the relay is up. Loads its secrets into the environment so tests can mint keys."""
     if not SECRETS.exists():
         return False
     try:
