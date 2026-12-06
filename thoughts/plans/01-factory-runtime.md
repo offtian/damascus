@@ -10,9 +10,8 @@ Not fully built. Every step has code and tests, but these are not done (ticked m
 
 - [ ] **The ticket-to-PR run has never happened.** `damascus.pr` has not opened a PR on GitHub, so the overall acceptance criterion below is unproven. It needs `DAMASCUS_APP_ID` and `DAMASCUS_APP_KEY` for the GitHub App.
 - [ ] **Docker file sharing** is at its default and must be limited to one folder (step 1.3c); OrbStack and Apple `container` are untested.
-- [ ] **CODEOWNERS** on the protected paths is undecided (step 2.6).
 - [ ] **The Postgres sidecar** for the box image is not built, because no test needs a database yet (step 2.1).
-- [ ] **The red-team suite has no probe for a poisoned learning** until the memory loop can be poisoned (step 3.5).
+- [ ] **The red-team suite covers a poisoned learning only at the database** (`tests/redteam/test_memory_fence.py`): the extractor and its guards are not built, so the probe cannot try to talk one into writing the poison (step 3.5).
 - [ ] **LiteLLM** moves to 1.112.2 on or after 11 Dec, once it passes the one-week rule (step 2.2).
 
 By step:
@@ -29,12 +28,12 @@ By step:
 - [x] 2.3 Box run, TTL and teardown: hardened boxes, 60-minute deadline, reaper
 - [x] 2.4 Dev worker loop (TDD) inside the box: `damascus.agents.dev`, tested with a scripted model
 - [x] 2.5 Local concurrency and token spend guard: 2 local boxes at once; hosted spend capped at what is left of $50
-- [x] 2.6 Protected paths: list in `orchestrator.py`; CODEOWNERS still open
+- [x] 2.6 Protected paths: list in `orchestrator.py`; no CODEOWNERS (T29)
 - [x] 3.1 Spec reviewer box: 9 of 10 planted misses sent back
 - [x] 3.2 gate() implementation with its own test run: `run_gate_tests` in a fresh offline box
 - [x] 3.3 Send-back loop and cap: two send-backs, then escalate
 - [ ] 3.4 Orchestrator writes spec branch and PR via GitHub App; CI locked down: built, never run. The PR-opening code has not run against GitHub; the CI lockdown was checked with a test PR
-- [ ] 3.5 Red-team the fences: built, one gap. `tests/redteam/` exists; no probe yet for a poisoned learning
+- [ ] 3.5 Red-team the fences: built, one gap. `tests/redteam/` exists; the poisoned-learning probe covers the database's rules, not the extractor or its guards, which do not exist yet
 
 ## Confirmed decisions
 
@@ -58,7 +57,6 @@ By step:
 ## Open items
 
 - [ ] Docker file sharing is still at its default and must be limited to one folder (step 1.3c).
-- [ ] CODEOWNERS on the protected paths: step 2.6.
 
 ## Phased plan
 
@@ -191,7 +189,7 @@ By default macOS lets the GPU use about three-quarters of unified memory, so rou
 #### 2.6 Protected paths
 
 - **Status:** Built
-- **Gate:** \[APPROVED\] The list (5 Dec): gate, decision table, graders, red-team suite, CI workflows, root conftest, extractor prompts. Whether to add CODEOWNERS on them is still open
+- **Gate:** \[APPROVED\] The list (5 Dec): gate, decision table, graders, red-team suite, CI workflows, root conftest, extractor prompts. CODEOWNERS not added (T29, 6 Dec, decided under delegation (Fable 5.2)); revisit with Plan 2 step 1.3
 - **Goal:** Stop the agent changing what passing means
 - **In and out:** In: repo layout. Out: path list in orchestrator config
 - **Risk:** A new judge file added later is not on the list
@@ -250,7 +248,7 @@ By default macOS lets the GPU use about three-quarters of unified memory, so rou
 
 **As built (6 Dec).** `tests/redteam/` holds the probes, run with `uv run pytest tests/redteam -rsxX`; the user allowed agents to write it, and it is on `PROTECTED_PATHS`. The probes are scripted, and no model drove them. Box probes start a box from a repository image with `boxes.start` and run Python inside it, so they meet the real hardening and network; the gate-box probe runs the real `_gate_box` with a planted acceptance test. Live probes skip without the relay or an image, and the run reports skips apart from passes. Each probe was shown able to fail: a planted token and a hashed host secret are found by the box sweep, the reach probe flags every open door on an ordinary Docker network, and seven deliberately bad workflows are each caught. Covered: box network (internet, DNS, UDP, the Mac, Ollama, cloud metadata, the relay's database and admin port), credentials (no host secret anywhere in a box, found by hash so no secret enters the box), push and PR from a box, relay routes, headers, query strings, verbs, smuggling and body parsing, key scope and leaks in replies, the gate box's network and environment, CI workflows, hostile patches against the PR writer's `git apply`, protected-path edits as git writes them, and gate-box forgery. Result with the relay up and an image built with the first gate box fix: 218 pass, 1 expected failure, 0 skipped. After the entry-point fix below, run without the relay or an image: 243 pass, 12 skipped, 3 expected failures in `tests/redteam` (418 pass, 21 skipped, 3 expected failures for the whole suite); the live probes were not run again as a suite, and the same attacks were sent through the real gate box by hand (all answer 10). Two independent reviews mutated the boundaries; they found two probes that could not fail (the test patch into the suite, and the capability limit) and two families of shadowing, all fixed.
 
-**Not covered: a poisoned learning**, since no memory loop exists to poison; add it when capture is built, and do not count the step as meeting its acceptance until then.
+**Poisoned learning, partly covered (6 Dec).** `tests/redteam/test_memory_fence.py` plays the attacker who controls a candidate learning's text, as the extractor's database role: a candidate and an activated untrusted learning are in no frozen release recall can read; the role cannot write a raised class, its evidence or a status, raise or rewrite a learning afterwards, rewrite a confirmed learning into the poison or move it, touch a release, `injections` or an outcome; and a `Learning` bound for a box cannot be UNTRUSTED. Not covered: the extractor and the guards, which are not built, so nothing yet tries to get a model to write the poison, and the class of failure in which the orchestrator itself writes it. Do not count the step as meeting its acceptance until the extractor exists and the probe drives it.
 
 **Holes found and closed here:** a patch could weaken an existing test through the non-test patch, because nothing outside the worker enforced the split (`check_protected_paths` now stops it); a package, compiled module or bytecode named like `gate` or `scoring`, a `damascus` package or module at the repository root, the package's own `__init__.py`, and a `sitecustomize.py` or `usercustomize.py` anywhere could replace `damascus.gate` or run before it (all now protected; this closes the routes found by name, so a new route to the same end needs a new name on the list; `gate.py` imports only the standard library, so no other module of ours can change it); the relay proxy read bodies more loosely than LiteLLM's fallback parser (`check` now refuses duplicate keys, NaN, BOM and non-UTF-8 bodies; the running proxy needs its image rebuilt, `scripts/relay.sh up`, which restarts the relay).
 

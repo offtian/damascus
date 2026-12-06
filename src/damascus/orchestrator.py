@@ -6,20 +6,25 @@ except gate() is an activity, so a finished one is not run again after an orches
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import posixpath
 import subprocess
 import tempfile
+from collections.abc import AsyncGenerator
 from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
+from temporalio.workflow import ActivityCancellationType
 
 with workflow.unsafe.imports_passed_through():
-    from damascus import boxes, fixed, images, pr, settings
+    from damascus import boxes, db, fixed, images, pr, progress, settings
     from damascus.agents import reviewer
     from damascus.contracts import (
         MAX_BOX_MINUTES,
@@ -30,6 +35,7 @@ with workflow.unsafe.imports_passed_through():
         WorkPackage,
     )
     from damascus.gate import Decision, TestOutcome, Verdict, gate
+    from damascus.tickets import workflow_id_for
 
 TASK_QUEUE = "damascus-tickets"
 
@@ -174,26 +180,47 @@ def box_result(log: str) -> BoxResult:
     return BoxResult.model_validate_json(lines[-1].removeprefix("RESULT "))
 
 
+HEARTBEAT_SECONDS = 15
+
+
+@contextlib.asynccontextmanager
+async def _heartbeating() -> AsyncGenerator[None]:
+    """Heartbeat while a box runs, so Temporal can deliver a cancel to the activity; the box is
+    removed by the activity's own `finally`."""
+
+    async def beat() -> None:
+        while True:
+            activity.heartbeat()
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+
+    task = asyncio.create_task(beat())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
 async def _run_box(name: str, image: str, argv: list[str], seconds: int) -> str:
     """Start a box on the local model, wait for it to exit and return its log; always remove it."""
     values = settings.get()
     try:
-        while True:
-            try:
-                await asyncio.to_thread(
-                    boxes.start,
-                    name,
-                    image,
-                    argv,
-                    [values.local_model],
-                    seconds=seconds,
-                    env=settings.box_env(values),
-                )
-                break
-            except boxes.NoFreeSlot:
-                await asyncio.sleep(values.slot_wait_seconds)
-        await asyncio.to_thread(_docker, "wait", name, timeout=seconds + 60)
-        return await asyncio.to_thread(_docker, "logs", name, timeout=60)
+        async with _heartbeating():
+            while True:
+                try:
+                    await asyncio.to_thread(
+                        boxes.start,
+                        name,
+                        image,
+                        argv,
+                        [values.local_model],
+                        seconds=seconds,
+                        env=settings.box_env(values),
+                    )
+                    break
+                except boxes.NoFreeSlot:
+                    await asyncio.sleep(values.slot_wait_seconds)
+            await asyncio.to_thread(_docker, "wait", name, timeout=seconds + 60)
+            return await asyncio.to_thread(_docker, "logs", name, timeout=60)
     finally:
         await asyncio.to_thread(boxes.stop, name)
 
@@ -273,7 +300,8 @@ async def run_gate_tests(ticket: Ticket, result: BoxResult, image: str) -> TestO
         }
     )
     try:
-        status = await asyncio.to_thread(_gate_box, name, image, request)
+        async with _heartbeating():
+            status = await asyncio.to_thread(_gate_box, name, image, request)
     finally:
         await asyncio.to_thread(_docker, "rm", "-f", name, timeout=60)
     return {
@@ -301,10 +329,43 @@ async def open_pr(ticket: Ticket, result: BoxResult) -> str:
 _BOX = timedelta(minutes=MAX_BOX_MINUTES + 5)  # the box's own 60-minute TTL fires first
 _RETRY = RetryPolicy(maximum_attempts=3)
 
+# A box activity heartbeats, and a cancel waits for it to remove its box before the workflow
+# counts as cancelled, so a replaced ticket's box is gone before the next ticket starts.
+_BOX_ACTIVITY: dict[str, Any] = {
+    "start_to_close_timeout": _BOX,
+    "heartbeat_timeout": timedelta(minutes=2),
+    "cancellation_type": ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
+    "retry_policy": _RETRY,
+}
+
+
+@activity.defn
+async def post_progress(ticket: Ticket, kind: progress.Kind, text: str, attempt: int) -> None:
+    """Queue a message for the ticket's thread, and move the thread if the message says the
+    ticket opened a PR or ended without one."""
+
+    def write() -> None:
+        with db.connect() as conn:
+            progress.record(conn, ticket.ticket_id, kind, text, attempt)
+
+    await asyncio.to_thread(write)
+
+
+async def _tell(ticket: Ticket, kind: progress.Kind, text: str, attempt: int = 0) -> None:
+    """Tell the thread; a thread that cannot be told never stops the ticket."""
+    try:
+        await workflow.execute_activity(
+            post_progress,
+            args=[ticket, kind, text, attempt],
+            start_to_close_timeout=timedelta(minutes=1),
+            retry_policy=_RETRY,
+        )
+    except ActivityError:
+        workflow.logger.warning("could not post %s for %s", kind, workflow.info().workflow_id)
+
 
 def workflow_id(ticket: Ticket) -> str:
-    """One workflow per ticket revision; Temporal refuses a second start with the same id."""
-    return f"ticket-{ticket.ticket_id}-r{ticket.spec_revision}"
+    return workflow_id_for(ticket.ticket_id, ticket.spec_revision)
 
 
 @workflow.defn
@@ -326,13 +387,13 @@ class TicketWorkflow:
         )
         # Each send-back is another attempt from the base commit, until the cap is used up.
         while True:
+            attempt = len(package.send_backs)
+            await _tell(ticket, progress.Kind.BOX_STARTED, progress.box_started(attempt), attempt)
             result = await workflow.execute_activity(
-                run_dev_box,
-                args=[package, image],
-                start_to_close_timeout=_BOX,
-                retry_policy=_RETRY,
+                run_dev_box, args=[package, image], **_BOX_ACTIVITY
             )
             if result.status is not BoxStatus.COMPLETED:
+                await _tell(ticket, progress.Kind.ABORTED, progress.aborted())
                 return TicketOutcome.ABORTED  # no patch worth reviewing; back to the human
 
             # Checked before any other box runs the patch.
@@ -343,28 +404,31 @@ class TicketWorkflow:
                 retry_policy=_RETRY,
             )
             if protected:
+                await _tell(ticket, progress.Kind.ABORTED, progress.aborted())
                 return TicketOutcome.ABORTED
 
             review = await workflow.execute_activity(
-                run_review_box,
-                args=[ticket, result, image],
-                start_to_close_timeout=_BOX,
-                retry_policy=_RETRY,
+                run_review_box, args=[ticket, result, image], **_BOX_ACTIVITY
             )
             tests = await workflow.execute_activity(
-                run_gate_tests,
-                args=[ticket, result, image],
-                start_to_close_timeout=_BOX,
-                retry_policy=_RETRY,
+                run_gate_tests, args=[ticket, result, image], **_BOX_ACTIVITY
             )
             decision = gate(protected_path_touched=protected, review=review, gate_tests=tests)
             match decision:
                 case Decision.ABORT:
+                    await _tell(ticket, progress.Kind.ABORTED, progress.aborted())
                     return TicketOutcome.ABORTED
                 case Decision.SEND_BACK:
                     if len(package.send_backs) >= settings.get().max_send_backs:
                         workflow.logger.info("escalated: %s", workflow.info().workflow_id)
+                        await _tell(ticket, progress.Kind.ESCALATED, progress.escalated())
                         return TicketOutcome.ESCALATED
+                    await _tell(
+                        ticket,
+                        progress.Kind.SENT_BACK,
+                        progress.sent_back(attempt, review, tests),
+                        attempt,
+                    )
                     sent = SendBack(review=review, gate_tests=tests)
                     package = package.model_copy(
                         update={"send_backs": (*package.send_backs, sent)}
@@ -372,11 +436,18 @@ class TicketWorkflow:
                 case Decision.PASS:
                     break
 
+        await _tell(
+            ticket,
+            progress.Kind.GATE_PASSED,
+            progress.gate_passed(result.turns_used, result.tokens_used),
+        )
         pr_url = await workflow.execute_activity(
             open_pr,
             args=[ticket, result],
             start_to_close_timeout=timedelta(minutes=5),
             retry_policy=_RETRY,
         )
+        await _tell(ticket, progress.Kind.PR_OPENED, progress.pr_opened(pr_url))
         await workflow.wait_condition(lambda: pr_url in self._merged)  # can take days
+        await _tell(ticket, progress.Kind.MERGED, progress.merged())
         return TicketOutcome.MERGED
