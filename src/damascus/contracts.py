@@ -19,6 +19,9 @@ Positive = Annotated[int, Field(ge=1)]
 MAX_BOX_MINUTES = 60
 
 
+REPO_PATTERN = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"  # owner/name
+
+
 class Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
@@ -26,7 +29,7 @@ class Frozen(BaseModel):
 class Ticket(Frozen):
     ticket_id: UUID
     spec_revision: Positive
-    repo: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")]
+    repo: Annotated[str, StringConstraints(pattern=REPO_PATTERN)]
     base_commit: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
     spec: NonEmpty
     acceptance_tests: tuple[NonEmpty, ...]  # pytest node ids
