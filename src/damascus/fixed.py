@@ -23,6 +23,7 @@ WORKER_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.worker")
 REVIEWER_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.reviewer")
 GATE_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.gatebox")
 PYTEST_COMMAND = ("pytest",)  # the repository's own, found on PATH
+PYTEST_PYTHON = "python"  # the interpreter `pytest` runs in, found on PATH
 
 # The gate box answers with its exit status, so nothing the agent's code prints can change it.
 # Any other status means the check could not be made.
