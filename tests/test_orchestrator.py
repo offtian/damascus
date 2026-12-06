@@ -15,7 +15,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Worker
 
-from damascus import boxes, fixed, orchestrator, settings
+from damascus import boxes, fixed, orchestrator, progress, settings
 from damascus.agents import reviewer
 from damascus.contracts import (
     BoxResult,
@@ -84,6 +84,8 @@ class Fakes:
         self.packages: list[WorkPackage] = []
         self._reviews = list(reviews)
         self.pr_opened = asyncio.Event()
+        self.posts: list[str] = []  # the kinds posted to the thread, in order
+        self.post_fails = False
         self._status, self._patch, self._review, self._tests = status, patch, review, tests
 
     def activities(self) -> Sequence[Callable[..., Any]]:
@@ -123,7 +125,16 @@ class Fakes:
             self.pr_opened.set()
             return PR_URL
 
+        @activity.defn
+        async def post_progress(
+            ticket: Ticket, kind: progress.Kind, text: str, attempt: int
+        ) -> None:
+            if self.post_fails:
+                raise RuntimeError("the thread cannot be told")
+            self.posts.append(kind.value)
+
         return [
+            post_progress,
             build_image,
             run_dev_box,
             check_protected_paths,
@@ -502,3 +513,42 @@ def test_a_review_without_a_valid_verdict_raises_and_the_box_is_removed(
     with pytest.raises(error):
         run_review(package())
     assert len(fake.stopped) == 1
+
+
+def test_the_thread_is_told_each_step_once_in_order() -> None:
+    fakes = Fakes(reviews=[Verdict.SEND_BACK])
+
+    async def scenario() -> None:
+        async with await dev_server() as env, worker(env.client, fakes):
+            pkg = package()
+            handle = await env.client.start_workflow(
+                TicketWorkflow.run, pkg, id=workflow_id(pkg.ticket), task_queue=TASK_QUEUE
+            )
+            await asyncio.wait_for(fakes.pr_opened.wait(), timeout=30)
+            await handle.signal(TicketWorkflow.merged, PR_URL)
+            await handle.result()
+
+    asyncio.run(scenario())
+    assert fakes.posts == [
+        "BOX_STARTED",
+        "SENT_BACK",
+        "BOX_STARTED",
+        "GATE_PASSED",
+        "PR_OPENED",
+        "MERGED",
+    ]
+
+
+def test_an_escalation_and_an_abort_are_posted() -> None:
+    sent_back = Fakes(review=Verdict.SEND_BACK)
+    assert asyncio.run(run_to_end(sent_back)) is TicketOutcome.ESCALATED
+    assert sent_back.posts[-1] == "ESCALATED"
+    aborted = Fakes(status=BoxStatus.ERROR)
+    assert asyncio.run(run_to_end(aborted)) is TicketOutcome.ABORTED
+    assert aborted.posts == ["BOX_STARTED", "ABORTED"]
+
+
+def test_a_thread_that_cannot_be_told_does_not_stop_the_ticket() -> None:
+    fakes = Fakes(status=BoxStatus.ERROR)
+    fakes.post_fails = True
+    assert asyncio.run(run_to_end(fakes)) is TicketOutcome.ABORTED
