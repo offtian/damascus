@@ -226,3 +226,50 @@ def test_the_event_log_cannot_be_edited(postgres_url: str) -> None:
         apply(ThreadStore(conn), ts, E.THREAD_OPENED)
         with pytest.raises(psycopg.errors.RaiseException):
             conn.execute("delete from thread_events where thread_ts = %s", (ts,))
+
+
+def test_a_rejected_event_is_not_applied_when_it_is_delivered_again(postgres_url: str) -> None:
+    ts = fresh_ts()
+    with psycopg.connect(postgres_url) as conn:
+        store = ThreadStore(conn)
+        apply(store, ts, E.THREAD_OPENED, E.SPEC_DRAFTED, E.SPEC_REVISED)
+        # An approval of the first draft arrives after the user asked for a change.
+        assert store.apply(CHANNEL, ts, ts + "ok", E.APPROVED).outcome is Outcome.REJECTED
+        apply(store, ts, E.SPEC_DRAFTED)  # the second draft is now waiting
+        again = store.apply(CHANNEL, ts, ts + "ok", E.APPROVED)
+        assert (again.outcome, again.state) == (Outcome.DUPLICATE, S.AWAITING_APPROVAL)
+        assert store.log(CHANNEL, ts) == [
+            E.THREAD_OPENED,
+            E.SPEC_DRAFTED,
+            E.SPEC_REVISED,
+            E.SPEC_DRAFTED,
+        ]
+
+
+def test_an_event_id_only_has_to_be_unique_within_its_thread(postgres_url: str) -> None:
+    first, second = fresh_ts(), fresh_ts()
+    with psycopg.connect(postgres_url) as conn:
+        store = ThreadStore(conn)
+        for ts in (first, second):
+            assert store.apply(CHANNEL, ts, "shared", E.THREAD_OPENED).outcome is Outcome.APPLIED
+            assert store.state(CHANNEL, ts) is S.DRAFTING
+
+
+def test_one_event_id_delivered_to_two_threads_at_once_applies_in_both(postgres_url: str) -> None:
+    threads = [fresh_ts(), fresh_ts()]
+    barrier = Barrier(2)
+
+    def deliver(ts: str) -> Outcome:
+        with psycopg.connect(postgres_url) as conn:
+            barrier.wait()
+            return ThreadStore(conn).apply(CHANNEL, ts, "shared-at-once", E.THREAD_OPENED).outcome
+
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(deliver, threads)) == [Outcome.APPLIED, Outcome.APPLIED]
+
+
+def test_the_event_log_cannot_be_emptied(postgres_url: str) -> None:
+    with psycopg.connect(postgres_url) as conn:
+        apply(ThreadStore(conn), fresh_ts(), E.THREAD_OPENED)
+        with pytest.raises(psycopg.errors.RaiseException):
+            conn.execute("truncate thread_events")

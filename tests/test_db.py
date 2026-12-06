@@ -33,3 +33,9 @@ def test_a_failing_file_leaves_nothing_applied(postgres_url: str, tmp_path: Path
         conn.rollback()
         assert conn.execute("select to_regclass('u')").fetchone() == (None,)
         assert db.migrate(conn, tmp_path / "none") == []
+
+
+def test_migrate_leaves_the_connection_with_no_open_transaction(postgres_url: str) -> None:
+    with psycopg.connect(postgres_url) as conn:
+        db.migrate(conn)
+        assert conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
