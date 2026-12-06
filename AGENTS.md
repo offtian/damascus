@@ -23,7 +23,7 @@ scripts/mlflow.sh                          # local trace viewer on http://127.0.
 scripts/relay.sh up                        # the relay boxes call models through; secrets in ~/.config/damascus/relay.env
 spikes/box.sh <image> <command>            # needs the relay; any box run loads its spans while mlflow.sh is up
 just trace qwen3.6:latest 1                # shortcut for a traced spike run
-scripts/eval.sh [--memory] --n-tasks 3     # eval set through Harbor; needs the relay
+scripts/eval.sh [--memory] --config evals/phase0.yaml  # eval set through Harbor; needs the relay
 scripts/harbor.sh view data/jobs           # Harbor's viewer for those runs
 ```
 
