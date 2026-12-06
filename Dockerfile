@@ -73,9 +73,10 @@ WORKDIR /src
 COPY pyproject.toml uv.lock ./
 RUN uv export --frozen --no-dev --no-emit-project --no-hashes -o requirements.txt \
     && uv venv -q /opt/agent && VIRTUAL_ENV=/opt/agent uv pip install -q -r requirements.txt
-COPY src/damascus/__init__.py src/damascus/contracts.py src/damascus/tracing.py src/damascus/worker.py \
-    src/damascus/fixed.py src/damascus/gate.py src/damascus/gatebox.py src/damascus/gateplugin.py src/damascus/reviewer.py src/damascus/settings.py src/damascus/specagent.py \
+COPY src/damascus/__init__.py src/damascus/contracts.py src/damascus/tracing.py \
+    src/damascus/fixed.py src/damascus/gate.py src/damascus/gatebox.py src/damascus/gateplugin.py src/damascus/settings.py \
     /opt/agent/lib/python3.13/site-packages/damascus/
+COPY src/damascus/agents/ /opt/agent/lib/python3.13/site-packages/damascus/agents/
 
 # A repository at one commit, ready for a box that has no network: dependencies installed from
 # the lockfile, the tools the tests download on first use already fetched, and the whole suite
@@ -114,7 +115,7 @@ RUN pyright --version
 RUN pytest -p no:cacheprovider -q -rA > /opt/baseline/pytest.txt \
     || { cat /opt/baseline/pytest.txt; exit 1; }
 RUN git clean -qfdx
-# Last, so a change to the worker rebuilds only this layer. Run it as /opt/agent/bin/python -P -m damascus.worker.
+# Last, so a change to the worker rebuilds only this layer. Run it as /opt/agent/bin/python -P -m damascus.agents.dev.
 COPY --from=agent /opt/agent /opt/agent
 
 # LiteLLM v1.111.0, pinned by digest and cosign-verified, with its config baked in so the

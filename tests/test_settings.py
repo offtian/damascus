@@ -13,11 +13,19 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "damascus"
 
 
-def image_modules() -> set[str]:
-    """The modules the Dockerfile copies into the agent environment."""
+def image_files() -> set[Path]:
+    """The source files the Dockerfile copies into the agent environment."""
     dockerfile = (ROOT / "Dockerfile").read_text()
     stage = dockerfile.split("AS agent")[1].split("\nFROM ")[0]
-    return set(re.findall(r"src/damascus/(\w+)\.py", stage))
+    files = {SRC / f"{name}.py" for name in re.findall(r"src/damascus/(\w+)\.py", stage)}
+    for folder in re.findall(r"src/damascus/(\w+)/", stage):
+        files |= set((SRC / folder).glob("*.py"))
+    return files
+
+
+def image_names() -> set[str]:
+    """Top-level names under `damascus` the image can import: modules and packages."""
+    return {path.relative_to(SRC).parts[0].removesuffix(".py") for path in image_files()}
 
 
 def imports_of(path: Path, package: str) -> set[str]:
@@ -46,12 +54,18 @@ def test_fixed_values_need_nothing_but_the_standard_library() -> None:
 
 
 def test_every_module_a_box_runs_is_in_the_image() -> None:
-    copied = image_modules()
-    commands = (fixed.WORKER_COMMAND, fixed.REVIEWER_COMMAND, fixed.GATE_COMMAND)
+    files = image_files()
+    commands = (
+        fixed.WORKER_COMMAND,
+        fixed.REVIEWER_COMMAND,
+        fixed.SPEC_COMMAND,
+        fixed.GATE_COMMAND,
+    )
     for command in commands:
         assert command[0] == fixed.AGENT_PYTHON
-        assert command[-1].removeprefix("damascus.") in copied
-    assert {"fixed", "settings"} <= copied
+        module = command[-1].removeprefix("damascus.").replace(".", "/")
+        assert SRC / f"{module}.py" in files
+    assert {"fixed", "settings"} <= image_names()
 
 
 def test_the_gate_box_reads_no_settings() -> None:
@@ -106,9 +120,9 @@ def test_settings_cannot_be_changed_after_they_are_read() -> None:
 
 
 def test_everything_those_modules_import_from_this_package_is_in_the_image() -> None:
-    copied = image_modules()
-    for module in copied:
-        needed = imports_of(SRC / f"{module}.py", "damascus")
-        assert needed <= copied, (
-            f"{module} imports {sorted(needed - copied)}, which the image lacks"
+    names = image_names()
+    for path in image_files():
+        needed = imports_of(path, "damascus")
+        assert needed <= names, (
+            f"{path.name} imports {sorted(needed - names)}, which the image lacks"
         )

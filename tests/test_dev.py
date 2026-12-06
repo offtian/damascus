@@ -22,7 +22,8 @@ from openai.types.responses import (
     ResponseOutputText,
 )
 
-from damascus import fixed, settings, worker
+from damascus import fixed, settings
+from damascus.agents import base, dev
 from damascus.contracts import (
     BoxResult,
     BoxStatus,
@@ -131,7 +132,7 @@ def run_worker(
     source: Path, package: WorkPackage, model: Model, seconds: float | None = None
 ) -> tuple[BoxResult, str]:
     repo = source.parent / "work"
-    return asyncio.run(worker.run_loop(package, model, source=source, repo=repo, seconds=seconds))
+    return asyncio.run(dev.run_loop(package, model, source=source, repo=repo, seconds=seconds))
 
 
 def test_a_fix_is_reported_as_a_patch_the_orchestrator_can_read(source: Path) -> None:
@@ -190,10 +191,10 @@ def test_a_change_outside_the_scope_made_any_other_way_is_an_error_without_a_pat
     repo = source.parent / "work"
 
     async def scenario() -> BoxResult:
-        await worker.copy_checkout(package, source, repo)
+        await dev.copy_checkout(package, source, repo)
         (repo / "calc.py").write_text(FIXED)
         (repo / "sneaked.py").write_text("x = 1\n")  # for example, written by code a test ran
-        return await worker.build_result(package, repo, BoxStatus.COMPLETED, 0, 0, 60)
+        return await dev.build_result(package, repo, BoxStatus.COMPLETED, 0, 0, 60)
 
     result = asyncio.run(scenario())
     assert (result.status, result.patch, result.test_patch) == (BoxStatus.ERROR, "", "")
@@ -204,11 +205,11 @@ def test_the_diff_is_against_the_ticket_commit_not_a_tag(source: Path) -> None:
     repo = source.parent / "work"
 
     async def scenario() -> BoxResult:
-        await worker.copy_checkout(package, source, repo)
+        await dev.copy_checkout(package, source, repo)
         (repo / "calc.py").write_text(FIXED)
         git(repo, "commit", "-qam", "agent commit")
         git(repo, "tag", "-f", "base")  # moved to hide the change from a diff against the tag
-        return await worker.build_result(package, repo, BoxStatus.COMPLETED, 0, 0, 60)
+        return await dev.build_result(package, repo, BoxStatus.COMPLETED, 0, 0, 60)
 
     assert "+    return xs[mid]" in asyncio.run(scenario()).patch
 
@@ -281,7 +282,7 @@ def test_an_image_at_another_commit_is_an_error_with_a_result(source: Path) -> N
     ],
 )
 def test_file_scope(path: str, allowed: bool) -> None:
-    assert worker.in_scope(path, ("calc.py",)) is allowed
+    assert dev.in_scope(path, ("calc.py",)) is allowed
 
 
 def test_paths_cannot_leave_the_repository(tmp_path: Path) -> None:
@@ -290,14 +291,14 @@ def test_paths_cannot_leave_the_repository(tmp_path: Path) -> None:
     (repo / "link").symlink_to(tmp_path)
     for bad in ("../x", "/etc/passwd", ".git/config", "link/x"):
         with pytest.raises(ValueError, match="not a file in the repository"):
-            worker.resolve(repo, bad)
-    assert worker.resolve(repo, "a/b.py") == repo / "a" / "b.py"
+            base.resolve(repo, bad)
+    assert base.resolve(repo, "a/b.py") == repo / "a" / "b.py"
 
 
 def test_the_prompt_carries_the_spec_the_tests_the_scope_and_the_notes(source: Path) -> None:
     note = Learning(learning_id="l1", text="use pytest", provenance=Provenance.HUMAN)
     package = package_for(source).model_copy(update={"recall": RecallPackage(learnings=(note,))})
-    prompt = worker.prompt_of(package)
+    prompt = dev.prompt_of(package)
     for part in ("median of an even", "tests/test_calc.py", "calc.py", "- use pytest"):
         assert part in prompt
 
