@@ -16,7 +16,7 @@ Let you build with the agent from a Slack thread: describe what you want, agree 
 
 - Slack workspace and GitHub owner for the apps (T8). Phase 1 cannot start without it.
 - Employment contract check before Phase 1 (T3).
-- Allowlist: step 1.2. Bot framework: Bolt for Python in Socket Mode inside the orchestrator is proposed but not confirmed.
+- Allowlist: step 1.2. Bot framework: Bolt for Python in Socket Mode inside the orchestrator (T28, decided under delegation (Fable 5.2), 6 Dec), added when Phase 2 starts.
 - Target turnaround (time to first PR) is not set; it is tracked from day one (see Risks).
 
 ## Phased plan
