@@ -25,9 +25,11 @@ from collections import Counter
 from collections.abc import AsyncIterator, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path
+from typing import Any
 
 from agents import (
     Agent,
+    AgentHooks,
     AgentOutputSchemaBase,
     FunctionTool,
     Handoff,
@@ -38,9 +40,11 @@ from agents import (
     ModelTracing,
     OpenAIResponsesModel,
     RunConfig,
+    RunContextWrapper,
     Runner,
     Tool,
     TResponseInputItem,
+    Usage,
     function_tool,
 )
 from openai import AsyncOpenAI
@@ -89,14 +93,49 @@ class NoUsage(Exception):
     """The model reported no token usage, so the budget cannot be counted."""
 
 
-class CountingModel(Model):
-    """Count turns and tokens for the model it wraps, and refuse a turn once tokens run out."""
+class BudgetHooks(AgentHooks[Any]):
+    """Stops the run once its token budget is spent, or when a reply cannot be trusted.
 
-    def __init__(self, inner: Model, max_tokens: int) -> None:
-        self.inner = inner
+    It keeps the run's turns and the SDK's usage, so the result can report them even when the
+    run ends on an exception. A turn is an accepted reply, the unit `max_turns` limits.
+    """
+
+    def __init__(self, max_tokens: int) -> None:
         self.max_tokens = max_tokens
+        self.usage = Usage()
         self.turns = 0
-        self.tokens = 0
+
+    async def on_llm_start(
+        self,
+        context: RunContextWrapper[Any],
+        agent: Agent[Any],
+        system_prompt: str | None,
+        input_items: list[TResponseInputItem],
+    ) -> None:
+        self.usage = context.usage
+        if context.usage.total_tokens >= self.max_tokens:
+            raise BudgetSpent
+
+    async def on_llm_end(
+        self, context: RunContextWrapper[Any], agent: Agent[Any], response: ModelResponse
+    ) -> None:
+        if not response.usage.total_tokens:
+            raise NoUsage
+        if response.usage.output_tokens >= MAX_OUTPUT:
+            raise Truncated
+        self.turns += 1
+
+
+class RetryLostCalls(Model):
+    """The model, asked again when a reply announces a tool call but contains none.
+
+    Ollama sometimes drops a call this way. A hook cannot replace a reply, so this wraps the
+    model. The tokens of every discarded reply are added to the one returned, so the SDK's usage
+    counts them.
+    """
+
+    def __init__(self, inner: Model) -> None:
+        self.inner = inner
 
     async def get_response(
         self,
@@ -113,9 +152,8 @@ class CountingModel(Model):
         prompt: ResponsePromptParam | None,
     ) -> ModelResponse:
         names = [tool.name for tool in tools]
+        discarded = Usage()
         for _ in range(LOST_RETRIES + 1):
-            if self.tokens >= self.max_tokens:
-                raise BudgetSpent
             response = await self.inner.get_response(
                 system_instructions,
                 input,
@@ -128,14 +166,10 @@ class CountingModel(Model):
                 conversation_id=conversation_id,
                 prompt=prompt,
             )
-            self.tokens += response.usage.total_tokens
-            if not response.usage.total_tokens:
-                raise NoUsage
-            if response.usage.output_tokens >= MAX_OUTPUT:
-                raise Truncated
             if not lost_call(response, names):
-                self.turns += 1
+                response.usage.add(discarded)
                 return response
+            discarded.add(response.usage)
         raise LostToolCall
 
     def stream_response(  # pragma: no cover - the worker never streams
@@ -312,7 +346,8 @@ async def build_result(
     package: WorkPackage,
     repo: Path,
     status: BoxStatus,
-    counting: CountingModel,
+    turns: int,
+    tokens: int,
     test_seconds: float,
 ) -> BoxResult:
     """The result, from the repository as it now stands."""
@@ -337,8 +372,8 @@ async def build_result(
         patch=patch,
         test_patch=test_patch,
         tests=report,
-        turns_used=counting.turns,
-        tokens_used=counting.tokens,
+        turns_used=turns,
+        tokens_used=tokens,
     )
 
 
@@ -354,7 +389,7 @@ async def run_loop(
     budget = package.budget
     total = seconds if seconds is not None else budget.max_minutes * 60
     loop_seconds = max(total - RESERVE_SECONDS, total / 2)
-    counting = CountingModel(model, budget.max_tokens)
+    hooks = BudgetHooks(budget.max_tokens)
     status, failure = BoxStatus.COMPLETED, ""
     try:
         await copy_checkout(package, source, repo)
@@ -362,8 +397,9 @@ async def run_loop(
             name="dev",
             instructions=INSTRUCTIONS,
             tools=list(make_tools(repo, package)),
-            model=counting,
+            model=RetryLostCalls(model),
             model_settings=ModelSettings(max_tokens=MAX_OUTPUT, temperature=TEMPERATURE),
+            hooks=hooks,
         )
         async with asyncio.timeout(loop_seconds):
             await Runner.run(
@@ -379,7 +415,9 @@ async def run_loop(
     except Exception as exc:  # noqa: BLE001 - every failure still produces a result
         status, failure = BoxStatus.ERROR, type(exc).__name__
     try:
-        return await build_result(package, repo, status, counting, total - loop_seconds), failure
+        return await build_result(
+            package, repo, status, hooks.turns, hooks.usage.total_tokens, total - loop_seconds
+        ), failure
     except Exception as exc:  # noqa: BLE001
         ticket = package.ticket
         empty = BoxResult(
@@ -389,8 +427,8 @@ async def run_loop(
             patch="",
             test_patch="",
             tests=TestReport(passed=0, failed=0, errors=0),
-            turns_used=counting.turns,
-            tokens_used=counting.tokens,
+            turns_used=hooks.turns,
+            tokens_used=hooks.usage.total_tokens,
         )
         return empty, failure or type(exc).__name__
 

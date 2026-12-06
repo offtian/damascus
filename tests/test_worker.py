@@ -193,8 +193,7 @@ def test_a_change_outside_the_scope_made_any_other_way_is_an_error_without_a_pat
         await worker.copy_checkout(package, source, repo)
         (repo / "calc.py").write_text(FIXED)
         (repo / "sneaked.py").write_text("x = 1\n")  # for example, written by code a test ran
-        counting = worker.CountingModel(Scripted([]), 1000)
-        return await worker.build_result(package, repo, BoxStatus.COMPLETED, counting, 60)
+        return await worker.build_result(package, repo, BoxStatus.COMPLETED, 0, 0, 60)
 
     result = asyncio.run(scenario())
     assert (result.status, result.patch, result.test_patch) == (BoxStatus.ERROR, "", "")
@@ -209,8 +208,7 @@ def test_the_diff_is_against_the_ticket_commit_not_a_tag(source: Path) -> None:
         (repo / "calc.py").write_text(FIXED)
         git(repo, "commit", "-qam", "agent commit")
         git(repo, "tag", "-f", "base")  # moved to hide the change from a diff against the tag
-        counting = worker.CountingModel(Scripted([]), 1000)
-        return await worker.build_result(package, repo, BoxStatus.COMPLETED, counting, 60)
+        return await worker.build_result(package, repo, BoxStatus.COMPLETED, 0, 0, 60)
 
     assert "+    return xs[mid]" in asyncio.run(scenario()).patch
 
