@@ -1,34 +1,13 @@
 import json
-import os
 import subprocess
 import time
-import urllib.request
 import uuid
-from pathlib import Path
 
-import pytest
+from relay_env import CHAT, IMAGE, MODEL, RELAY, from_box, needs_relay
 
 from damascus import boxes
 
-SECRETS = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "damascus/relay.env"
-
-
-def _ready() -> bool:
-    try:
-        urllib.request.urlopen("http://127.0.0.1:4000/health/liveliness", timeout=2)
-    except OSError:
-        return False
-    for line in SECRETS.read_text().splitlines():
-        name, _, value = line.partition("=")
-        os.environ.setdefault(name, value)
-    return True
-
-
-pytestmark = pytest.mark.skipif(
-    not SECRETS.exists() or not _ready(), reason="relay not running (scripts/relay.sh up)"
-)
-IMAGE = "damascus-spike-box"
-MODEL = "qwen3.6:latest"
+pytestmark = needs_relay
 
 
 def _name() -> str:
@@ -61,21 +40,7 @@ def test_box_is_hardened() -> None:
 
 def _call(key: str) -> str:
     """Status of a model call from inside a box, using a key handed to it."""
-    script = (
-        "import json, sys, urllib.request, urllib.error\n"
-        "r = urllib.request.Request('http://relay:8080/v1/chat/completions', json.dumps("
-        "{'model': sys.argv[2], 'messages': [{'role': 'user', 'content': 'hi'}], 'max_tokens': 3}"
-        ").encode(), {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + sys.argv[1]})\n"
-        "try:\n    print(urllib.request.urlopen(r, timeout=120).status)\n"
-        "except urllib.error.HTTPError as e:\n    print(e.code)\n"
-    )
-    return subprocess.run(
-        ["docker", "run", "--rm", "--network", boxes.NETWORK, IMAGE, "python", "-c", script]
-        + [key, MODEL],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+    return from_box(key, (f"{RELAY}/v1/chat/completions", CHAT))[0]
 
 
 def test_reaper_kills_a_box_past_its_deadline_and_revokes_its_key() -> None:

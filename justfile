@@ -50,4 +50,4 @@ mlflow:
 
 # Run the tool-call spike in a box (needs `just up`; its traces load if `just mlflow` is running)
 trace model runs="1":
-    spikes/box.sh damascus-spike-box python /spike/agent_spike.py "{{model}}" "{{runs}}"
+    DAMASCUS_MODEL="{{model}}" spikes/box.sh damascus-spike-box python /spike/agent_spike.py "{{model}}" "{{runs}}"

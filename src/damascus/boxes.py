@@ -43,7 +43,7 @@ class BudgetExhausted(Exception):
 
 
 class NoFreeSlot(Exception):
-    """Every local-model slot stayed busy for the whole wait."""
+    """Every local-model slot is busy."""
 
 
 def _running_local() -> int:
@@ -64,11 +64,10 @@ def start(
     *,
     budget_usd: float = 1.0,
     seconds: int = MAX_BOX_MINUTES * 60,
-    wait: float = 0,
 ) -> str:
     """Start a box and return its container id. No host folder or Docker socket is mounted.
 
-    A box that uses a local model waits up to `wait` seconds for one of MAX_LOCAL_BOXES slots.
+    A box that uses a local model is refused while MAX_LOCAL_BOXES are already running.
     A box that uses a hosted model gets a key capped at what is left of the month's budget,
     and is refused once nothing is left.
     """
@@ -77,18 +76,13 @@ def start(
         left = MONTHLY_BUDGET_USD - month_spend()
         if left <= 0:
             raise BudgetExhausted(f"${MONTHLY_BUDGET_USD:.2f} a month is spent")
-        # ponytail: the cap is per key, so boxes running together can overshoot by their
+        # shortcut: the cap is per key, so boxes running together can overshoot by their
         # number times `left`; reserve unspent key budgets if that ever matters
         budget_usd = min(budget_usd, left)
-    give_up = time.monotonic() + wait
-    while True:
-        with _starting:  # count and run together, or two starts could both pass the count
-            if not local or _running_local() < MAX_LOCAL_BOXES:
-                return _run(name, image, argv, models, budget_usd, seconds, local)
-        remaining = give_up - time.monotonic()
-        if remaining <= 0:
+    with _starting:  # count and run together, or two starts could both pass the count
+        if local and _running_local() >= MAX_LOCAL_BOXES:
             raise NoFreeSlot(f"{MAX_LOCAL_BOXES} local-model boxes are already running")
-        time.sleep(min(5, remaining))
+        return _run(name, image, argv, models, budget_usd, seconds, local)
 
 
 def _run(
