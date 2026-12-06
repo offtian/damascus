@@ -98,4 +98,9 @@ def test_long_box_rejected() -> None:
 
 
 def test_json_schema_generates() -> None:
-    assert set(WorkPackage.model_json_schema()["properties"]) == {"ticket", "budget", "recall"}
+    assert set(WorkPackage.model_json_schema()["properties"]) == {
+        "ticket",
+        "budget",
+        "recall",
+        "send_backs",
+    }

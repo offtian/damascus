@@ -312,6 +312,16 @@ def prompt_of(package: WorkPackage) -> str:
             "Notes from earlier work:\n"
             + "\n".join(f"- {learning.text}" for learning in package.recall.learnings)
         )
+    if package.send_backs:
+        parts.append(
+            "Earlier attempts at this spec were sent back, so start again from this checkout and "
+            "make sure the acceptance tests pass and the patch meets the spec. Outcomes, oldest "
+            "first:\n"
+            + "\n".join(
+                f"- reviewer {sent.review.value}, tests {sent.gate_tests.value}"
+                for sent in package.send_backs
+            )
+        )
     return "\n\n".join(parts)
 
 

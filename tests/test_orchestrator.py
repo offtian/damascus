@@ -21,6 +21,7 @@ from damascus.contracts import (
     BoxStatus,
     Budget,
     RecallPackage,
+    SendBack,
     TestReport,
     Ticket,
     WorkPackage,
@@ -76,8 +77,11 @@ class Fakes:
         patch: str = edit("src/x.py"),
         review: Verdict = Verdict.APPROVE,
         tests: TestOutcome = TestOutcome.PASS,
+        reviews: Sequence[Verdict] = (),  # verdicts for the first rounds, before `review`
     ) -> None:
         self.calls: Counter[str] = Counter()
+        self.packages: list[WorkPackage] = []
+        self._reviews = list(reviews)
         self.pr_opened = asyncio.Event()
         self._status, self._patch, self._review, self._tests = status, patch, review, tests
 
@@ -90,6 +94,7 @@ class Fakes:
         @activity.defn
         async def run_dev_box(package: WorkPackage, image: str) -> BoxResult:
             self.calls["run_dev_box"] += 1
+            self.packages.append(package)
             return BoxResult(
                 ticket_id=package.ticket.ticket_id,
                 spec_revision=package.ticket.spec_revision,
@@ -104,7 +109,7 @@ class Fakes:
         @activity.defn
         async def run_review_box(ticket: Ticket, result: BoxResult, image: str) -> Verdict:
             self.calls["run_review_box"] += 1
-            return self._review
+            return self._reviews.pop(0) if self._reviews else self._review
 
         @activity.defn
         async def run_gate_tests(ticket: Ticket, result: BoxResult, image: str) -> TestOutcome:
@@ -172,14 +177,49 @@ def test_restart_resumes_without_duplicate_box_or_pr() -> None:
 @pytest.mark.parametrize(
     ("fakes", "outcome"),
     [
-        (Fakes(review=Verdict.SEND_BACK), TicketOutcome.SENT_BACK),
-        (Fakes(tests=TestOutcome.FAIL), TicketOutcome.SENT_BACK),
+        (Fakes(review=Verdict.SEND_BACK), TicketOutcome.ESCALATED),
+        (Fakes(tests=TestOutcome.FAIL), TicketOutcome.ESCALATED),
         (Fakes(status=BoxStatus.BUDGET_EXHAUSTED), TicketOutcome.ABORTED),
     ],
 )
 def test_no_pr_unless_gate_passes(fakes: Fakes, outcome: TicketOutcome) -> None:
     assert asyncio.run(run_to_end(fakes)) is outcome
     assert fakes.calls["open_pr"] == 0
+
+
+def test_a_sent_back_ticket_is_tried_again_with_the_reasons() -> None:
+    fakes = Fakes(reviews=[Verdict.SEND_BACK])
+
+    async def scenario() -> None:
+        async with await dev_server() as env, worker(env.client, fakes):
+            pkg = package()
+            handle = await env.client.start_workflow(
+                TicketWorkflow.run, pkg, id=workflow_id(pkg.ticket), task_queue=TASK_QUEUE
+            )
+            await asyncio.wait_for(fakes.pr_opened.wait(), timeout=30)
+            await handle.signal(TicketWorkflow.merged, PR_URL)
+            assert await handle.result() is TicketOutcome.MERGED
+
+    asyncio.run(scenario())
+    assert [p.send_backs for p in fakes.packages] == [
+        (),
+        (SendBack(review=Verdict.SEND_BACK, gate_tests=TestOutcome.PASS),),
+    ]
+    assert fakes.calls["open_pr"] == 1
+
+
+def test_the_cap_ends_the_retries_and_escalates() -> None:
+    fakes = Fakes(review=Verdict.SEND_BACK)
+    assert asyncio.run(run_to_end(fakes)) is TicketOutcome.ESCALATED
+    # the first attempt plus max_send_backs more, and no PR
+    assert fakes.calls["run_dev_box"] == settings.get().max_send_backs + 1
+    assert fakes.calls["open_pr"] == 0
+
+
+def test_an_abort_after_a_send_back_does_not_retry() -> None:
+    fakes = Fakes(reviews=[Verdict.SEND_BACK], review=Verdict.ABORT)
+    assert asyncio.run(run_to_end(fakes)) is TicketOutcome.ABORTED
+    assert fakes.calls["run_dev_box"] == 2
 
 
 def test_protected_patch_aborts_before_any_other_box_runs() -> None:

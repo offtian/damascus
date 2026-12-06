@@ -10,6 +10,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from damascus.gate import TestOutcome, Verdict
+
 NonEmpty = Annotated[str, StringConstraints(min_length=1)]
 Count = Annotated[int, Field(ge=0)]
 Positive = Annotated[int, Field(ge=1)]
@@ -55,10 +57,18 @@ class RecallPackage(Frozen):
     learnings: tuple[Learning, ...] = ()
 
 
+class SendBack(Frozen):
+    """Why an earlier attempt at this ticket was sent back: closed enums, never prose."""
+
+    review: Verdict
+    gate_tests: TestOutcome
+
+
 class WorkPackage(Frozen):
     ticket: Ticket
     budget: Budget
     recall: RecallPackage
+    send_backs: tuple[SendBack, ...] = ()  # earlier attempts at this revision, oldest first
 
 
 class BoxStatus(StrEnum):

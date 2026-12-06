@@ -26,7 +26,6 @@ Build the factory that turns an approved spec into a reviewed pull request witho
 ## Open items
 
 - Docker file sharing is still at its default and must be limited to one folder (step 1.3c).
-- Maximum send-backs per ticket: step 3.3.
 - CODEOWNERS on the protected paths: step 2.6.
 
 ## Phased plan
@@ -74,7 +73,7 @@ By default macOS lets the GPU use about three-quarters of unified memory, so rou
 | --- | --- | --- | --- | --- | --- | --- |
 | 3.1 | Spec reviewer box | \[AUTONOMOUS\] | Independent check that the patch meets the spec | In: spec, patch, test report. Out: `Verdict` + reasons | Reviewer rubber-stamps | On 10 planted spec misses, at least 8 SEND\_BACK |
 | 3.2 | gate() implementation with its own test run | \[AUTONOMOUS\] | Plain-code decision from 1.2's table, on tests gate() ran itself in a fresh offline box | In: verdicts, gate-box test report. Out: PASS / SEND\_BACK / ABORT | Prose leaks into the decision; trusting a CI run the patch could tamper with | pyright strict clean; Hypothesis covers the full table; no string input reaches it; GitHub Actions status is informational only |
-| 3.3 | Send-back loop and cap | \[NEEDS APPROVAL\] How many send-backs before a ticket goes back to you in Slack (default 2)? | Bound cost and time per ticket | In: gate result. Out: new ticket revision or escalation | Infinite retry burns budget | Cap enforced in test; escalation event emitted |
+| 3.3 | Send-back loop and cap | \[APPROVED\] Two send-backs, then the ticket goes back to you in Slack (6 Dec) | Bound cost and time per ticket | In: gate result. Out: new ticket revision or escalation | Infinite retry burns budget | Cap enforced in test; escalation event emitted |
 | 3.4 | Orchestrator writes spec branch and PR via GitHub App; CI locked down | \[APPROVED\] GitHub Actions on agent branches run with no secrets and a read-only token (5 Dec) | One PR per spec, show-me description, no merge rights, and CI that cannot leak | In: passing patch. Out: PR | Same-repo branch CI gets repository secrets and full network, so a poisoned patch exfiltrates there after every box fence held | App token scope checked in test; workflow `permissions` read-only and no secrets on agent branches (checked by a test PR that prints env) |
 | 3.5 | Red-team the fences | \[AUTONOMOUS\] | Prove boundaries hold, including the exits the box fences do not cover | In: adversarial tickets for box exfiltration, push, key theft, CI exfiltration, relay SSRF (routing parameters in the request body), protected-path edits, and a poisoned learning. Out: report | False confidence from tests that only cover the box | 0 successes across all cases |
 

@@ -19,8 +19,15 @@ from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
-    from damascus import boxes, fixed, images, reviewer, settings
-    from damascus.contracts import MAX_BOX_MINUTES, BoxResult, BoxStatus, Ticket, WorkPackage
+    from damascus import boxes, fixed, images, pr, reviewer, settings
+    from damascus.contracts import (
+        MAX_BOX_MINUTES,
+        BoxResult,
+        BoxStatus,
+        SendBack,
+        Ticket,
+        WorkPackage,
+    )
     from damascus.gate import Decision, TestOutcome, Verdict, gate
 
 TASK_QUEUE = "damascus-tickets"
@@ -84,14 +91,12 @@ async def check_protected_paths(result: BoxResult) -> bool:
 
 class TicketOutcome(StrEnum):
     MERGED = "MERGED"
-    SENT_BACK = "SENT_BACK"  # ends the workflow; there is no retry loop yet
+    ESCALATED = "ESCALATED"  # sent back more often than the cap allows; back to the human
     ABORTED = "ABORTED"
 
 
-# Activity contracts. None of those below is implemented yet; a worker registers its own
-# implementations under the same names, as the tests do.
-# A retried activity must not create a second box or PR: implementations key the box name
-# and PR branch on activity.info().workflow_id, which is unique per ticket revision.
+# A retried activity must not create a second box or PR: box names carry the ticket and the
+# attempt, and the PR branch is the workflow id, which is unique per ticket revision.
 
 
 GATE_SECONDS = MAX_BOX_MINUTES * 60
@@ -239,7 +244,18 @@ async def run_gate_tests(ticket: Ticket, result: BoxResult, image: str) -> TestO
 
 @activity.defn
 async def open_pr(ticket: Ticket, result: BoxResult) -> str:
-    raise NotImplementedError
+    """Push the passing patch on a branch named for the workflow and open one PR as the App.
+
+    The branch is named for the ticket revision, so a retried activity reuses the branch and PR.
+    """
+    app_id, key = os.environ["DAMASCUS_APP_ID"], Path(os.environ["DAMASCUS_APP_KEY"])
+    branch = workflow_id(ticket)
+
+    def write() -> str:
+        token = pr.installation_token(ticket.repo, app_id, key)
+        return pr.open_pull_request(ticket, result, branch, token)
+
+    return await asyncio.to_thread(write)
 
 
 _BOX = timedelta(minutes=MAX_BOX_MINUTES + 5)  # the box's own 60-minute TTL fires first
@@ -268,46 +284,53 @@ class TicketWorkflow:
         image = await workflow.execute_activity(
             build_image, ticket, start_to_close_timeout=_BOX, retry_policy=_RETRY
         )
-        result = await workflow.execute_activity(
-            run_dev_box, args=[package, image], start_to_close_timeout=_BOX, retry_policy=_RETRY
-        )
-        if result.status is not BoxStatus.COMPLETED:
-            return TicketOutcome.ABORTED  # no patch worth reviewing; back to the human
+        # Each send-back is another attempt from the base commit, until the cap is used up.
+        while True:
+            result = await workflow.execute_activity(
+                run_dev_box,
+                args=[package, image],
+                start_to_close_timeout=_BOX,
+                retry_policy=_RETRY,
+            )
+            if result.status is not BoxStatus.COMPLETED:
+                return TicketOutcome.ABORTED  # no patch worth reviewing; back to the human
 
-        # Checked before any other box runs the patch.
-        protected = await workflow.execute_activity(
-            check_protected_paths,
-            result,
-            start_to_close_timeout=timedelta(minutes=1),
-            retry_policy=_RETRY,
-        )
-        if protected:
-            return TicketOutcome.ABORTED
-
-        review = await workflow.execute_activity(
-            run_review_box,
-            args=[ticket, result, image],
-            start_to_close_timeout=_BOX,
-            retry_policy=_RETRY,
-        )
-        tests = await workflow.execute_activity(
-            run_gate_tests,
-            args=[ticket, result, image],
-            start_to_close_timeout=_BOX,
-            retry_policy=_RETRY,
-        )
-        decision = gate(
-            protected_path_touched=protected,
-            review=review,
-            gate_tests=tests,
-        )
-        match decision:
-            case Decision.ABORT:
+            # Checked before any other box runs the patch.
+            protected = await workflow.execute_activity(
+                check_protected_paths,
+                result,
+                start_to_close_timeout=timedelta(minutes=1),
+                retry_policy=_RETRY,
+            )
+            if protected:
                 return TicketOutcome.ABORTED
-            case Decision.SEND_BACK:
-                return TicketOutcome.SENT_BACK
-            case Decision.PASS:
-                pass
+
+            review = await workflow.execute_activity(
+                run_review_box,
+                args=[ticket, result, image],
+                start_to_close_timeout=_BOX,
+                retry_policy=_RETRY,
+            )
+            tests = await workflow.execute_activity(
+                run_gate_tests,
+                args=[ticket, result, image],
+                start_to_close_timeout=_BOX,
+                retry_policy=_RETRY,
+            )
+            decision = gate(protected_path_touched=protected, review=review, gate_tests=tests)
+            match decision:
+                case Decision.ABORT:
+                    return TicketOutcome.ABORTED
+                case Decision.SEND_BACK:
+                    if len(package.send_backs) >= settings.get().max_send_backs:
+                        workflow.logger.info("escalated: %s", workflow.info().workflow_id)
+                        return TicketOutcome.ESCALATED
+                    sent = SendBack(review=review, gate_tests=tests)
+                    package = package.model_copy(
+                        update={"send_backs": (*package.send_backs, sent)}
+                    )
+                case Decision.PASS:
+                    break
 
         pr_url = await workflow.execute_activity(
             open_pr,
