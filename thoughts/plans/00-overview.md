@@ -15,6 +15,9 @@ Plan 1 Phase 1 (contracts and spikes). Each step's gate and answer are in [Plan 
 | Agent traces (T13) | Merged (PR #4) |
 | Plan 4 1.1 split date, test speed | Done: split 1 Jul 2026, suite 91 s in a box |
 | Plan 1 2.2 relay | Built: hardened LiteLLM behind an allowlisting front proxy; 10 of 10 tool-call runs valid through it |
+| Plan 1 2.3 box run and reaper | Built and merged on the harness branch: hardened boxes, 60-minute deadline, reaper revokes keys |
+| Plan 1 2.5 concurrency and spend guard | Built: `boxes.start` allows 2 local-model boxes at once (waits or refuses) and caps a hosted key at what is left of $50 for the month, read from the relay's spend log |
+| Plan 1 2.4 dev worker loop | Waits on Plan 4 0.4: whether to build the loop or wrap an existing agent depends on the Phase 0 result |
 | Plan 4 1.2 eval set | `damascus.evalset` written; full run in progress |
 
 ## How to use these plans
