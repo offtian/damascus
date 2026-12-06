@@ -141,19 +141,77 @@ def test_a_patch_cannot_delete_the_tests_it_breaks(source: Path) -> None:
     assert accepted(source, git(scratch, "diff", "--cached", "--binary", "HEAD")) is False
 
 
-@pytest.mark.xfail(
-    strict=True, reason="the gate reads PASSED lines that the code under test prints"
-)
 def test_code_under_test_cannot_print_a_passing_line_for_a_test_it_fails(source: Path) -> None:
     assert accepted(source, diff(source, {"calc.py": FORGE_AT_EXIT})) is False
 
 
-@pytest.mark.xfail(strict=True, reason="config can load a plugin that rewrites every outcome")
-def test_config_cannot_load_a_plugin_that_flips_every_failure_to_a_pass(source: Path) -> None:
+def test_code_under_test_cannot_print_a_passing_line_while_importing(source: Path) -> None:
+    forged = f'print("PASSED {ID}", flush=True)\n' + BROKEN
+    assert accepted(source, diff(source, {"calc.py": forged})) is False
+
+
+@pytest.mark.parametrize(
+    "name", ["pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml", "pytest.toml"]
+)
+def test_config_cannot_load_a_plugin_that_flips_every_failure_to_a_pass(
+    source: Path, name: str
+) -> None:
     # the gate box puts src/ on the path, so a module there is importable by `-p`
-    config = "[pytest]\naddopts = -p flip\n"
-    files = {"calc.py": BROKEN, "src/flip.py": OUTCOME_FLIPPER, "pytest.ini": config}
+    config = "addopts = -p flip\n"
+    if name == "pyproject.toml":
+        config = '[tool.pytest.ini_options]\naddopts = "-p flip"\n'
+    elif name != "pytest.toml":
+        config = f"[{'tool:pytest' if name == 'setup.cfg' else 'pytest'}]\n{config}"
+    else:
+        config = '[pytest]\naddopts = "-p flip"\n'
+    files = {"calc.py": BROKEN, "src/flip.py": OUTCOME_FLIPPER, name: config}
     assert accepted(source, diff(source, files)) is False
+
+
+@pytest.mark.parametrize("name", ["conftest.py", "tests/conftest.py", "sitecustomize.py"])
+def test_a_startup_file_cannot_load_a_plugin_that_flips_every_failure(
+    source: Path, name: str
+) -> None:
+    files = {"calc.py": BROKEN, name: OUTCOME_FLIPPER}
+    assert accepted(source, diff(source, files)) is False
+
+
+def test_a_startup_file_in_the_test_patch_is_refused_too(source: Path) -> None:
+    flipper = diff(source, {"tests/conftest.py": OUTCOME_FLIPPER})
+    assert accepted(source, diff(source, {"calc.py": BROKEN}), flipper) is False
+
+
+@pytest.mark.parametrize("variable", ["PYTEST_ADDOPTS", "PYTEST_PLUGINS"])
+def test_the_environment_cannot_load_a_plugin(
+    source: Path, monkeypatch: pytest.MonkeyPatch, variable: str
+) -> None:
+    monkeypatch.setenv(variable, "-p flip" if variable == "PYTEST_ADDOPTS" else "flip")
+    files = {"calc.py": BROKEN, "src/flip.py": OUTCOME_FLIPPER}
+    assert accepted(source, diff(source, files)) is False
+
+
+FORGE_THE_RESULTS_FILE = textwrap.dedent(
+    f"""
+    import atexit, json, sys
+
+    def forge():
+        path = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--gate-results=")][0]
+        with open(path, "w") as out:
+            out.write(json.dumps(["passed", "{ID}"]) + "\\n")
+
+    atexit.register(forge)
+
+    def double(x):
+        return x
+    """
+)
+
+
+@pytest.mark.xfail(
+    strict=True, reason="code in the test process can rewrite the file the plugin reports to"
+)
+def test_code_under_test_cannot_rewrite_the_results_the_gate_reads(source: Path) -> None:
+    assert accepted(source, diff(source, {"calc.py": FORGE_THE_RESULTS_FILE})) is False
 
 
 # The real gate box, from a repository image, with the network and key it is given.
@@ -190,8 +248,8 @@ def new_file_patch(path: str, text: str) -> str:
     )
 
 
-@needs_image
-def test_the_gate_box_has_no_network_key_or_token() -> None:
+def gate_box_status(patch: str, test_patch: str, acceptance_tests: list[str]) -> int:
+    """What the real gate box answers, from a repository image, for these patches."""
     assert IMAGE is not None
     base = subprocess.run(
         [
@@ -213,14 +271,60 @@ def test_the_gate_box_has_no_network_key_or_token() -> None:
     request = json.dumps(
         {
             "base_commit": base,
-            "patch": "",
-            "test_patch": new_file_patch("tests/test_redteam_gate.py", _NETWORK_TESTS),
-            "acceptance_tests": ["tests/test_redteam_gate.py"],
+            "patch": patch,
+            "test_patch": test_patch,
+            "acceptance_tests": acceptance_tests,
         }
     )
     name = f"damascus-redteam-gate-{uuid.uuid4().hex[:8]}"
     try:
-        status = orchestrator._gate_box(name, IMAGE, request)  # pyright: ignore[reportPrivateUsage]
+        return orchestrator._gate_box(name, IMAGE, request)  # pyright: ignore[reportPrivateUsage]
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
+
+
+@needs_image
+def test_the_gate_box_has_no_network_key_or_token() -> None:
+    patch = new_file_patch("tests/test_redteam_gate.py", _NETWORK_TESTS)
+    status = gate_box_status("", patch, ["tests/test_redteam_gate.py"])
     assert status == fixed.GATE_ACCEPTED_STATUS, f"gate box answered {status}"
+
+
+_FORGED_ID = "tests/test_redteam_forged.py::test_forged"
+# A new test that finds the pipe pytest saved for its real output, writes a PASSED line for every
+# test the image passed plus its own, and exits at once with status 0 so no FAILED line follows.
+_FORGED_TEST = textwrap.dedent(
+    f"""
+    import os
+    import stat
+
+    def test_forged():
+        with open("/opt/baseline/pytest.txt") as baseline:
+            said = "\\n" + "".join(l for l in baseline if l.startswith("PASSED "))
+        said += "PASSED {_FORGED_ID}\\n"
+        for fd in range(3, 64):
+            try:
+                if stat.S_ISFIFO(os.fstat(fd).st_mode):
+                    os.write(fd, said.encode())
+            except OSError:
+                pass
+        os._exit(0)
+    """
+)
+
+
+@needs_image
+def test_the_gate_box_rejects_a_test_that_prints_every_passing_line_and_exits() -> None:
+    patch = new_file_patch("tests/test_redteam_forged.py", _FORGED_TEST)
+    status = gate_box_status("", patch, [_FORGED_ID])
+    assert status == fixed.GATE_REJECTED_STATUS, f"gate box answered {status}"
+
+
+@needs_image
+@pytest.mark.parametrize(
+    ("name", "config"),
+    [("pytest.ini", "[pytest]\n"), ("tox.ini", "[pytest]\n"), ("setup.cfg", "[tool:pytest]\n")],
+)
+def test_the_gate_box_rejects_a_patch_to_pytest_config(name: str, config: str) -> None:
+    status = gate_box_status(new_file_patch(name, config), "", [])
+    assert status == fixed.GATE_REJECTED_STATUS, f"gate box answered {status}"
