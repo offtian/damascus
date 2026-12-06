@@ -9,10 +9,10 @@ from typing import Any
 import agents
 import pytest
 from agents.exceptions import ModelBehaviorError
-from test_worker import BROKEN, Scripted, call, git, reply, say
+from test_dev import BROKEN, Scripted, call, git, reply, say
 
-from damascus import specagent
-from damascus.specagent import SpecDraft
+from damascus.agents import spec
+from damascus.agents.spec import SpecDraft
 
 THREAD = [
     {"user": "U1", "text": "the median of an even count should be the mean of the middle two"},
@@ -46,7 +46,7 @@ def source(tmp_path: Path) -> Path:
 
 def run_draft(source: Path, model: Scripted, **update: Any) -> SpecDraft:
     request = {"base_commit": git(source, "rev-parse", "HEAD").strip(), "thread": THREAD}
-    return asyncio.run(specagent.draft(request | update, model, repo=source))
+    return asyncio.run(spec.draft(request | update, model, repo=source))
 
 
 def test_the_submitted_spec_comes_back_as_a_draft(source: Path) -> None:
@@ -121,6 +121,6 @@ def test_an_image_at_another_commit_raises(source: Path) -> None:
 
 
 def test_the_thread_reaches_the_model_as_text_in_the_prompt() -> None:
-    prompt = specagent.prompt_of({"thread": THREAD})
+    prompt = spec.prompt_of({"thread": THREAD})
     assert "U1: the median of an even count" in prompt
-    assert specagent.decode(specagent.encode({"thread": THREAD})) == {"thread": THREAD}
+    assert spec.decode(spec.encode({"thread": THREAD})) == {"thread": THREAD}
