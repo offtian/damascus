@@ -56,6 +56,15 @@ class Settings(BaseSettings):
         default=120_000, gt=0
     )  # of the compressed request (128 KiB limit)
 
+    # The spec agent.
+    spec_max_turns: int = Field(default=20, gt=0)
+    spec_max_tokens: int = Field(default=150_000, gt=0)
+    spec_seconds: int = Field(default=15 * 60, gt=0)
+    spec_reminders: int = Field(default=2, ge=0)  # extra rounds when the model answers in prose
+    spec_request_chars: int = Field(
+        default=120_000, gt=0
+    )  # of the compressed request (128 KiB limit)
+
     # The orchestrator.
     max_send_backs: int = Field(
         default=2, ge=0

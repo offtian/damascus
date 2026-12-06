@@ -74,7 +74,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv export --frozen --no-dev --no-emit-project --no-hashes -o requirements.txt \
     && uv venv -q /opt/agent && VIRTUAL_ENV=/opt/agent uv pip install -q -r requirements.txt
 COPY src/damascus/__init__.py src/damascus/contracts.py src/damascus/tracing.py src/damascus/worker.py \
-    src/damascus/fixed.py src/damascus/gate.py src/damascus/gatebox.py src/damascus/gateplugin.py src/damascus/reviewer.py src/damascus/settings.py \
+    src/damascus/fixed.py src/damascus/gate.py src/damascus/gatebox.py src/damascus/gateplugin.py src/damascus/reviewer.py src/damascus/settings.py src/damascus/specagent.py \
     /opt/agent/lib/python3.13/site-packages/damascus/
 
 # A repository at one commit, ready for a box that has no network: dependencies installed from

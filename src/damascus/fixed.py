@@ -21,6 +21,7 @@ TESTS_DIR = "tests"  # changes here are reported as the test patch
 AGENT_PYTHON = "/opt/agent/bin/python"
 WORKER_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.worker")
 REVIEWER_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.reviewer")
+SPEC_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.specagent")
 GATE_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.gatebox")
 PYTEST_COMMAND = ("pytest",)  # the repository's own, found on PATH
 PYTEST_PYTHON = "python"  # the interpreter `pytest` runs in, found on PATH
