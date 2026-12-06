@@ -28,6 +28,7 @@ Plan 1 Phase 1 (contracts and spikes). Each step's gate and answer are in [Plan 
 | Plan 2 2.2 spec agent | Built, not yet started by anything: `damascus.specagent` runs in a box from the repository image, reads the thread (text only) and the checkout through the same read tools as the dev box, and submits a `SpecDraft` (spec, pytest node ids, file globs that stay inside the repository) by calling `submit_spec`. A test asserts its tool list is the three read tools and `submit_spec`. Tested with a scripted model; no model run yet, and the repository image needs rebuilding to carry it. No Slack thread, button or ticket creation yet (2.1, 2.3); no memory tools until Plan 3 |
 | Plan 4 1.2 eval set | `damascus.evalset` written; full run in progress |
 | Plan 4 1.3 scorer and runner | Harbor runs the eval set (T5); the scorer runs as each task's separate offline verifier, signed off with PR #14 (T15) |
+| Plan 4 3.1 paired report | Built early, for step 0.4: `uv run python -m damascus.paired FIRST_JOB SECOND_JOB` pairs the tasks scored in both Harbor job directories and prints the lift, its 95% bootstrap interval, the smallest lift that many tasks can detect and cost per solved task, and says whether the promotion rule holds. Tried on the baseline job in progress; no memory-arm job exists yet, so step 0.4 is still open |
 
 ## How to use these plans
 

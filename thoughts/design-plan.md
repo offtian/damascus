@@ -33,7 +33,7 @@ A coding agent that builds with you in Slack, reads context from Notion and Obsi
 
 | System | Role | How | When |
 | --- | --- | --- | --- |
-| Slack | The interface: one thread is one task | Socket Mode, so no public endpoint; Bolt for Python is recommended but not yet confirmed; Damascus posts progress, send-back reasons and PR links, and a button approves each spec | POC |
+| Slack | The interface: one thread is one task | Socket Mode, so no public endpoint; Bolt for Python (T28); Damascus posts progress, send-back reasons and PR links, and a button approves each spec | POC |
 | GitHub | Code, PRs, CI results, review comments | GitHub App with per-repo installation and minimal permissions; only the orchestrator (plain code) writes: it pushes the spec branch and opens one PR; boxes get a read-only clone token at setup only; branch protection keeps the default branch human-merged | POC |
 | Notion | Specs, ADRs, team decisions: Part 1A's organisational intent | Read-only; the official MCP restricted to named pages, or a thin REST reader (Plan 5 step 1.1) | MVP |
 | Obsidian | Your personal notes and design thinking | There is no official Obsidian MCP server and community ones need the desktop app running. Sync the vault to a private Git repo and give the agent read-only access to it like any other repo | MVP |
@@ -189,7 +189,7 @@ Write Damascus in Python. It is I/O-bound and model latency dominates, so Rust's
 
 ### Data model (Postgres)
 
-Events, transitions, injections and releases are append-only; \`learnings.status\` is only a projection of the latest row in `learning_transitions`, never in-place updates of history. `vector(1536)` is a placeholder: the dimension is set once the embedding model is picked (Plan 3 step 1.3).
+Events, transitions, injections and releases are append-only; \`learnings.status\` is only a projection of the latest row in `learning_transitions`, never in-place updates of history. `vector(1024)` (T27).
 
 ```sql
 create table session_events (
@@ -201,7 +201,9 @@ create table session_events (
 create table learnings (
   id uuid primary key, project_id text, user_id text, scope text,
   kind text, body text, task_pattern_id uuid, error_signature text,
-  embedding vector(1536), status text, version int, created_from_session uuid
+  embedding vector(1024), status text, version int, created_from_session uuid,
+  provenance text not null default 'UNTRUSTED' check (provenance in ('TRUSTED','HUMAN','UNTRUSTED')),
+  merged_outcome_id uuid, confirmed_by text, confirmed_body_hash text  -- evidence for TRUSTED and HUMAN
 );
 create table learning_transitions (learning_id uuid, from_status text, to_status text,
   actor text, reason text, at timestamptz);
