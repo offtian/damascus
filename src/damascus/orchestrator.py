@@ -32,11 +32,28 @@ with workflow.unsafe.imports_passed_through():
 
 TASK_QUEUE = "damascus-tickets"
 
-# Paths that define what "passing" means; a patch touching one is aborted. Add graders, the
-# red-team suite and extractor prompts here when those files exist. A conftest.py is protected
-# wherever it is.
-PROTECTED_PATHS = ("src/damascus/gate.py", "src/damascus/scoring.py", ".github/workflows")
+# Paths that define what "passing" means; a patch touching one is aborted. Add graders and
+# extractor prompts here when those files exist. A conftest.py is protected wherever it is.
+PROTECTED_PATHS = (
+    "src/damascus/gate.py",
+    "src/damascus/scoring.py",
+    ".github/workflows",
+    "tests/redteam",
+)
 PROTECTED_NAMES = ("conftest.py",)
+
+
+def _shadows(path: str, protected: str) -> bool:
+    """True if `path` is something Python would import in place of the protected module.
+
+    A package of the same name, a compiled module (`gate.cpython-313-darwin.so`) and its
+    bytecode all win over `gate.py` or are loaded with it.
+    """
+    if not protected.endswith(".py"):
+        return False
+    stem = protected.removesuffix(".py")
+    folder, _, name = stem.rpartition("/")
+    return path.startswith((f"{stem}/", f"{stem}.", f"{folder}/__pycache__/{name}."))
 
 
 def _is_protected(path: str) -> bool:
@@ -48,6 +65,7 @@ def _is_protected(path: str) -> bool:
         path == protected
         or path.startswith(protected + "/")
         or protected.startswith(path + "/")  # replacing a parent, for example with a symlink
+        or _shadows(path, protected)
         for protected in PROTECTED_PATHS
     )
 
@@ -75,16 +93,29 @@ async def _changed_paths(patch: str, *flags: str) -> list[str] | None:
     return [record.split("\t", 2)[2] for record in records if record]
 
 
+def _in_tests(path: str) -> bool:
+    path = posixpath.normpath(path).casefold()
+    return path == fixed.TESTS_DIR or path.startswith(f"{fixed.TESTS_DIR}/")
+
+
 @activity.defn
 async def check_protected_paths(result: BoxResult) -> bool:
-    """True if either patch touches a protected path, or cannot be read."""
-    for patch in (result.patch, result.test_patch):
+    """True if either patch touches a protected path or cannot be read, or if the patch that
+    is not the test patch touches tests/.
+
+    The worker puts every change under tests/ in the test patch, which the gate box may only add
+    files to. A box can print any result it likes, so a change to an existing test arriving in the
+    other patch is a patch that would weaken a test, and is stopped here.
+    """
+    for patch, is_test_patch in ((result.patch, False), (result.test_patch, True)):
         if not patch:
             continue
         # reversed as well, because a rename lists only its destination in each direction
         for flags in ((), ("--reverse",)):
             paths = await _changed_paths(patch, *flags)
             if paths is None or any(map(_is_protected, paths)):
+                return True
+            if not is_test_patch and any(map(_in_tests, paths)):
                 return True
     return False
 
