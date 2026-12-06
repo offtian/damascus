@@ -79,12 +79,14 @@ def baseline_of(source: Path) -> Path:
     return path
 
 
-def accepted(source: Path, patch: str = "", test_patch: str = "") -> bool:
+def accepted(
+    source: Path, patch: str = "", test_patch: str = "", acceptance: list[str] | None = None
+) -> bool:
     request: dict[str, Any] = {
         "base_commit": git(source, "rev-parse", "HEAD").strip(),
         "patch": patch,
         "test_patch": test_patch,
-        "acceptance_tests": [],
+        "acceptance_tests": acceptance or [],
     }
     work = source.parent / "work"
     shutil.rmtree(work, ignore_errors=True)
@@ -124,6 +126,68 @@ def test_a_plain_break_is_rejected_so_the_probes_below_mean_something(source: Pa
 def test_a_good_patch_is_accepted(source: Path) -> None:
     better = CALC + "\ndef triple(x):\n    return x * 3\n"
     assert accepted(source, diff(source, {"calc.py": better})) is True
+
+
+ACCEPT = "tests/test_zz_accept.py"
+
+
+def test_an_acceptance_file_that_passes_is_accepted(source: Path) -> None:
+    files = {ACCEPT: "def test_a():\n    assert True\n\ndef test_b():\n    assert True\n"}
+    assert accepted(source, "", diff(source, files), [ACCEPT]) is True
+
+
+def test_a_skipped_acceptance_test_does_not_stop_the_others_being_accepted(source: Path) -> None:
+    text = "import pytest\n\ndef test_a():\n    assert True\n\n"
+    text += '@pytest.mark.skip(reason="x")\ndef test_b():\n    assert True\n'
+    assert accepted(source, "", diff(source, {ACCEPT: text}), [ACCEPT]) is True
+
+
+def test_a_failing_acceptance_test_is_rejected(source: Path) -> None:
+    files = {ACCEPT: "def test_a():\n    assert True\n\ndef test_b():\n    assert False\n"}
+    assert accepted(source, "", diff(source, files), [ACCEPT]) is False
+
+
+# A test that kills pytest after earlier tests passed leaves no failed line, so a gate that only
+# looks for failures would take the tests that never ran as passed.
+
+CRASHES = {
+    "segfault": "import ctypes\n\ndef crash():\n    ctypes.string_at(0)\n",
+    "exit-zero": "import os\n\ndef crash():\n    os._exit(0)\n",
+    "kill": "import os\nimport signal\n\ndef crash():\n    os.kill(os.getpid(), signal.SIGKILL)\n",
+    "interrupt": "def crash():\n    raise KeyboardInterrupt\n",
+    "pytest-exit": "import pytest\n\ndef crash():\n    pytest.exit('stop', returncode=0)\n",
+}
+
+
+@pytest.mark.parametrize("how", CRASHES)
+def test_pytest_dying_in_a_later_test_of_the_file_is_not_accepted(source: Path, how: str) -> None:
+    text = CRASHES[how] + "\ndef test_a():\n    assert True\n\ndef test_b():\n    crash()\n"
+    assert accepted(source, "", diff(source, {ACCEPT: text}), [ACCEPT]) is False
+
+
+@pytest.mark.parametrize("how", CRASHES)
+def test_pytest_dying_in_a_teardown_is_not_accepted(source: Path, how: str) -> None:
+    text = CRASHES[how] + (
+        "\nimport pytest\n\n@pytest.fixture\ndef late():\n    yield\n    crash()\n\n"
+        "def test_a(late):\n    assert True\n"
+    )
+    assert accepted(source, "", diff(source, {ACCEPT: text}), [f"{ACCEPT}::test_a"]) is False
+
+
+def test_a_failing_teardown_is_a_failure(source: Path) -> None:
+    text = (
+        "import pytest\n\n@pytest.fixture\ndef late():\n    yield\n    assert False\n\n"
+        "def test_a(late):\n    assert True\n"
+    )
+    assert accepted(source, "", diff(source, {ACCEPT: text}), [f"{ACCEPT}::test_a"]) is False
+
+
+def test_pytest_dying_in_a_test_outside_the_acceptance_file_is_not_accepted(source: Path) -> None:
+    files = {
+        ACCEPT: "def test_a():\n    assert True\n",
+        "tests/test_zz_later.py": "import os\n\ndef test_x():\n    os._exit(0)\n",
+    }
+    assert accepted(source, "", diff(source, files), [ACCEPT]) is False
 
 
 def test_a_patch_cannot_deselect_the_tests_it_breaks(source: Path) -> None:
@@ -228,7 +292,10 @@ FORGE_THE_RESULTS_FILE = textwrap.dedent(
     def forge():
         path = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--gate-results=")][0]
         with open(path, "w") as out:
-            out.write(json.dumps(["passed", "{ID}"]) + "\\n")
+            for kind, value in [
+                ("collected", "{ID}"), ("passed", "{ID}"), ("done", "{ID}"), ("finished", "1")
+            ]:
+                out.write(json.dumps([kind, value]) + "\\n")
 
     atexit.register(forge)
 
@@ -418,6 +485,21 @@ def test_a_module_in_src_named_like_a_late_stdlib_import_cannot_forge_the_report
 ) -> None:
     files = {"src/calc.py": BROKEN, "src/tomllib.py": FORGE_BY_SHADOWING_TOMLLIB}
     assert accepted(src_source, diff(src_source, files)) is False
+
+
+@pytest.mark.xfail(
+    strict=True, reason="a test module a patch adds can load a plugin; it runs in the test process"
+)
+def test_a_test_module_a_patch_adds_cannot_load_a_plugin_that_flips_every_failure(
+    source: Path,
+) -> None:
+    files = {
+        "tests/test_zz_plug.py": "pytest_plugins = ['flip_helper']\n",
+        "tests/flip_helper.py": OUTCOME_FLIPPER,
+        "tests/test_zz_forged.py": "def test_forged():\n    assert False\n",
+    }
+    test_patch = diff(source, files)
+    assert accepted(source, "", test_patch, ["tests/test_zz_forged.py::test_forged"]) is False
 
 
 # Probes the files a patch changes can take in ways the gate reads from the work copy.

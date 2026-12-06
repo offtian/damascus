@@ -14,7 +14,11 @@ the protected tests always run as they were at the base. The patch is accepted o
 the image's own run passed still passes, and every acceptance test named in the ticket passes.
 
 What the tests did comes from `gateplugin`, which writes each outcome to a file as pytest
-reports it; pytest's printed output is not read, since code under test can print anything. The
+reports it; pytest's printed output is not read, since code under test can print anything. A run
+is accepted only if pytest ended on its own, with a status that says tests passed or failed (not
+interrupted, not an error), the same one the plugin saw at the end, and every test it collected
+ran through its teardown. A test that kills the process, or exits it early with status 0, leaves
+no failure behind, so a missing end is a refusal, never a pass. The
 plugin file is also the launcher: it is run by path under `python -I`, imports `pytest` before
 the checkout's `src/` goes on the path, and hands pytest the plugin as an object, so a module in
 the patch cannot take its name or pytest's, whatever `pythonpath` the repository sets. A patch
@@ -26,12 +30,14 @@ installs are loaded by the gate's plugin before the checkout's folders go on the
 files a patch changed is read from the work copy before and after it is applied, since a patch
 can add an ignore file and the file it ignores.
 
-What stays open is one class: the patch's own code, which is not a test, runs inside the pytest
-process, so it can make the gate's plugin record a pass. It can rewrite the results file, replace
-pytest's report factory, or take the name of a module pytest imports late (a `src/tomllib.py`
-runs while pytest reads `pyproject.toml`). Each has a probe marked as an expected failure. Only
-a verdict from outside that process closes it; until one exists, the reviewer box and the
-protected-path check are what stand in front of such a patch.
+What stays open is one class: code a patch adds runs inside the pytest process, so it can make
+the gate's plugin record a pass. That is the patch's own code, which is not a test, and the test
+files a test patch adds. It can rewrite the results file, replace pytest's report factory, take
+the name of a module pytest imports late (a `src/tomllib.py` runs while pytest reads
+`pyproject.toml`), or load a plugin through `pytest_plugins` in a test module it adds. Each has
+a probe marked as an expected failure. Only a verdict from outside that process closes it; until
+one exists, the reviewer box and the protected-path check are what stand in front of such a
+patch, and the acceptance tests are only as trustworthy as whoever wrote them.
 
 Standard library and `fixed` only: its limits and exit statuses are constants, not settings, so
 nothing in the environment can change what it accepts.
@@ -52,6 +58,7 @@ from typing import Any
 
 from damascus import fixed
 
+_KINDS = ("collected", "passed", "failed", "done")
 _PASSED = re.compile(r"^PASSED (.+)$", re.MULTILINE)  # the image's own run; ids can hold spaces
 PLUGIN = Path(__file__).with_name("gateplugin.py")
 # Files pytest or Python reads on its own, wherever they sit, that can load code which changes an
@@ -72,6 +79,9 @@ STARTUP_NAMES = frozenset(
 )
 STARTUP_SUFFIXES = (".pth", ".egg-link", ".pyc", ".pyo")
 METADATA_SUFFIXES = (".dist-info", ".egg-info")
+# pytest's exit statuses for a run that finished: all passed, some failed, none collected. The
+# others (interrupted, internal error, bad usage) and a death by signal are not a verdict.
+FINISHED_STATUSES = (0, 1, 5)
 
 
 def git(repo: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -182,7 +192,7 @@ def decide(
         # launcher loads the installed plugins itself, before
         env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
         src = work / "src"
-        subprocess.run(
+        run = subprocess.run(
             [
                 # the plugin file starts pytest, so no module in the checkout can take its place
                 fixed.PYTEST_PYTHON,
@@ -197,8 +207,14 @@ def decide(
             timeout=seconds,
         )
         lines = [json.loads(line) for line in results.read_text().splitlines()]
-    failed = {nodeid for outcome, nodeid in lines if outcome == "failed"}
-    passed = {nodeid for outcome, nodeid in lines if outcome == "passed"} - failed
+    ids = {kind: {value for line, value in lines if line == kind} for kind in _KINDS}
+    ended = [value for kind, value in lines if kind == "finished"]
+    if run.returncode not in FINISHED_STATUSES or ended != [str(run.returncode)]:
+        return False
+    if not ids["collected"] <= ids["done"]:
+        return False
+    failed = ids["failed"]
+    passed = ids["passed"] & ids["done"] - failed
     before = set(_PASSED.findall(baseline.read_text()))
     wanted: list[str] = request["acceptance_tests"]
     return before <= passed and all(accepted(entry, passed, failed) for entry in wanted)
