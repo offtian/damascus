@@ -288,5 +288,70 @@
   "exit": 6,
   "output": "curl: (6) Could not resolve host: nonexistent.invalid",
   "class": "network_blocked"
+ },
+ {
+  "exit": 127,
+  "output": "W: Failed to fetch http://deb.debian.org/debian/dists/trixie/InRelease  Temporary failure resolving 'deb.debian.org'\nE: Unable to locate package curl\nsh: 1: curl: not found",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 1,
+  "output": "ERROR: Could not find a version that satisfies the requirement nopkg-xyz (from versions: none)\nERROR: No matching distribution found for nopkg-xyz\nTraceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nModuleNotFoundError: No module named 'nopkg_xyz'",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 1,
+  "output": "Defaulting to user installation because normal site-packages is not writeable\nERROR: Could not find a version that satisfies the requirement nopkg-xyz (from versions: none)\nERROR: No matching distribution found for nopkg-xyz",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 100,
+  "output": "Err:1 http://deb.debian.org/debian trixie InRelease\n  Temporary failure resolving 'deb.debian.org'\nE: Unable to locate package curl",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 1,
+  "output": "WARNING: updating and opening https://dl-cdn.alpinelinux.org/alpine/v3.20/main: temporary error (try again later)\nERROR: unable to select packages:\n  curl (no such package):\n    required by: world[curl]",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 1,
+  "output": "wget: bad address 'pypi.org'",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 1,
+  "output": "npm error code ENOTFOUND\nnpm error syscall getaddrinfo\nnpm error errno ENOTFOUND\nnpm error network request to http://registry.npmjs.invalid/left-pad failed, reason: getaddrinfo ENOTFOUND registry.npmjs.invalid\nnpm error network This is a problem related to network connectivity.",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 1,
+  "output": "    def test_msg():\n>       assert message == 'Request timed out after 30s'\nE       AssertionError: assert 'request failed' == 'Request timed out after 30s'\nE         - Request timed out after 30s\nE         + request failed\n\ntest_msg.py:3: AssertionError\n=========================== short test summary info ============================\nFAILED test_msg.py::test_msg - AssertionError: assert 'request failed' == 'Request timed out after 30s'\n1 failed in 0.02s",
+  "class": "test_fail"
+ },
+ {
+  "exit": 1,
+  "output": "    def test_perm():\n>       with pytest.raises(PermissionError):\nE       Failed: DID NOT RAISE <class 'PermissionError'>\n\ntest_perm.py:5: Failed\n=========================== short test summary info ============================\nFAILED test_perm.py::test_perm - Failed: DID NOT RAISE <class 'PermissionError'>\n1 failed in 0.02s",
+  "class": "test_fail"
+ },
+ {
+  "exit": 1,
+  "output": "    def test_hint():\n>       assert hint == 'run pip install pyyaml'\nE       AssertionError: assert 'No module named yaml: run pip install pyyaml' == 'run pip install pyyaml'\nE         - run pip install pyyaml\nE         + No module named yaml: run pip install pyyaml\n\ntest_hint.py:4: AssertionError\n=========================== short test summary info ============================\nFAILED test_hint.py::test_hint - AssertionError: assert 'No module named yaml: run pip install pyyaml' == 'run pip install pyyaml'\n1 failed in 0.02s",
+  "class": "test_fail"
+ },
+ {
+  "exit": 1,
+  "output": "    def test_retry():\n        error = httpx.ConnectError('boom')\n>       assert should_retry(error), f'expected a retry on {error!r}'\nE       AssertionError: expected a retry on ConnectError('boom')\nE       assert False\n\ntest_retry.py:7: AssertionError\n=========================== short test summary info ============================\nFAILED test_retry.py::test_retry - AssertionError: expected a retry on ConnectError('boom')\n1 failed in 0.03s",
+  "class": "test_fail"
+ },
+ {
+  "exit": 1,
+  "output": "F401 [*] `httpx.ConnectError` imported but unused\n --> lintme.py:1:8\n  |\n1 | import httpx.ConnectError\n  |        ^^^^^^^^^^^^^^^^^^\n  |\nhelp: Remove unused import: `httpx.ConnectError`\n\nFound 1 error.\n[*] 1 fixable with the `--fix` option.",
+  "class": "lint_fail"
+ },
+ {
+  "exit": 1,
+  "output": "lintme2.py:1:20: F401 [*] `socket.gaierror` imported but unused\nFound 1 error.\n[*] 1 fixable with the `--fix` option.",
+  "class": "lint_fail"
  }
 ]

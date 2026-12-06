@@ -1,9 +1,16 @@
 """Label a failed tool call by what went wrong, from its exit code and output alone.
 
 The label is for the memory loop, which must not learn a workaround for a fault in the box. So
-a box with no network is its own class, and a dependency that "cannot be found" because the
-index was unreachable is that class and not a missing package. No model is involved: the same
-output always gets the same label.
+a box with no network is its own class, and a package that "cannot be found" because the index
+was unreachable is that class and not a missing package. No model is involved: the same output
+always gets the same label.
+
+It is written for the boxes, which have no network once they are built. A failed install or
+download there is the network's fault whatever the package manager calls it.
+
+Words in the output are not evidence by themselves: a test may assert on a message that says
+"timed out", and a lint rule may name `ConnectError`. So the shape of the output decides first
+(a lint report, a test that failed on an assertion) and the words only after that.
 """
 
 import re
@@ -24,17 +31,36 @@ def _pattern(text: str) -> re.Pattern[str]:
     return re.compile(text, re.IGNORECASE | re.MULTILINE)
 
 
-_NETWORK = _pattern(
-    r"temporary failure in name resolution|name or service not known"
-    r"|could not resolve host|nodename nor servname|\bdns error\b"
-    r"|network is unreachable|no route to host|failed to establish a new connection"
-    r"|max retries exceeded with url|\bgaierror\b|\bNameResolutionError\b"
-    r"|\bConnectError\b|\[Errno 101\]|network was disabled|tcp connect error"
+# What a linter, formatter or type checker prints for a finding.
+_LINT_REPORT = _pattern(
+    r"^\S+:\d+:\d+: [A-Z]{1,4}\d{2,4}\b"  # concise: file:line:col: CODE message
+    r"|^[A-Z]{1,4}\d{2,4} .*\n\s*--> \S+:\d+:\d+"  # ruff's default: CODE message, then the place
+    r"|\bwould (?:be )?reformat|\(report[A-Z]\w+\)"
+    r"|^\d+ errors?, \d+ warnings?|^Found \d+ errors?(?: in \d+ files?|\.)"
 )
-_TIMEOUT = _pattern(r"\bTimeout\b\s*>|\btimed out\b|\bTimeoutExpired\b|^Terminated$")
 
-# Checked in order, after the network and the clock. Permission comes before a missing
-# dependency because a denied path is not a package that was never installed.
+# A test run: pytest's summary lines, and the lines that give the reason a test failed.
+_TEST_RUN = _pattern(r"^(?:FAILED|ERROR) \S+|\b\d+ (?:failed|errors?)\b|short test summary info")
+_TEST_REASON = re.compile(
+    r"^E\s+(?:[\w.]*\.)?(\w*(?:Error|Exception|Exit|Interrupt)|Failed|assert)\b", re.MULTILINE
+)
+_ASSERTION_REASONS = frozenset({"AssertionError", "assert", "Failed"})
+
+_NETWORK = _pattern(
+    r"temporary failure (?:in name resolution|resolving)|name or service not known"
+    r"|could not resolve host|nodename nor servname|\bdns error\b|\bbad address\b"
+    r"|network is unreachable|no route to host|failed to establish a new connection"
+    r"|max retries exceeded with url|\bgaierror\b|\bNameResolutionError\b|\bConnectError\b"
+    r"|\[Errno 101\]|network was disabled|tcp connect error|temporary error \(try again later\)"
+    r"|\b(?:ENOTFOUND|EAI_AGAIN)\b|\bgetaddrinfo\b"
+    # Package managers that cannot reach their index say the package does not exist.
+    r"|no matching distribution found|could not find a version that satisfies"
+    r"|unable to locate package|unable to select packages|^E: failed to fetch"
+)
+_TIMEOUT = _pattern(r"\bFailed: Timeout\s*>|\bTimeoutExpired\b|^Terminated$")
+
+# Checked in order, after the shape of the output, the network and the clock. Permission comes
+# before a missing dependency because a denied path is not a package that was never installed.
 _RULES: tuple[tuple[FailureClass, re.Pattern[str]], ...] = (
     (
         FailureClass.PERMISSION,
@@ -51,22 +77,22 @@ _RULES: tuple[tuple[FailureClass, re.Pattern[str]], ...] = (
         ),
     ),
     (
-        FailureClass.LINT_FAIL,
-        _pattern(
-            r"^\S+:\d+:\d+: [A-Z]{1,4}\d{2,4}\b|\bwould (?:be )?reformat|\(report[A-Z]\w+\)"
-            r"|^\d+ errors?, \d+ warnings?|^Found \d+ errors?(?: in \d+ files?|\.)"
-        ),
-    ),
-    (
         FailureClass.TEST_FAIL,
         _pattern(
-            r"^(?:FAILED|ERROR) \S+|\b\d+ (?:failed|errors?)\b|\bAssertionError\b"
-            r"|^E\s+assert\b|short test summary info|^E\s+\w+(?:Error|Exception)\b"
+            _TEST_RUN.pattern + r"|\bAssertionError\b|^E\s+assert\b|^E\s+\w+(?:Error|Exception)\b"
         ),
     ),
 )
 
 _TIMEOUT_EXIT_CODE = 124  # what `timeout(1)` exits with
+
+
+def _failed_on_assertions(output: str) -> bool:
+    """A test run in which every reason given for a failure is an assertion, not a fault."""
+    if not _TEST_RUN.search(output) or _TIMEOUT.search(output):
+        return False
+    reasons = {match.group(1) for match in _TEST_REASON.finditer(output)}
+    return bool(reasons) and reasons <= _ASSERTION_REASONS
 
 
 def classify(
@@ -80,6 +106,10 @@ def classify(
     """
     if exit_code == 0 and not timed_out:
         return None
+    if _LINT_REPORT.search(output):
+        return FailureClass.LINT_FAIL
+    if _failed_on_assertions(output):
+        return FailureClass.TEST_FAIL
     if _NETWORK.search(output):
         return FailureClass.NETWORK_BLOCKED
     if timed_out or exit_code == _TIMEOUT_EXIT_CODE or _TIMEOUT.search(output):
