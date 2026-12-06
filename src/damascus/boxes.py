@@ -10,7 +10,7 @@ orchestrator restart, and delete their keys at the same moment rather than waiti
 import subprocess
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 
 from damascus.contracts import MAX_BOX_MINUTES
 from damascus.relay import mint_key, revoke_key
@@ -39,17 +39,15 @@ def start(
     *,
     budget_usd: float = 1.0,
     seconds: int = MAX_BOX_MINUTES * 60,
-    env: Mapping[str, str] | None = None,
 ) -> str:
     """Start a box and return its container id. No host folder or Docker socket is mounted."""
     deadline = int(time.time()) + seconds
     key = mint_key(seconds, budget_usd, models, alias=name)
-    variables = {**(env or {}), "DAMASCUS_RELAY_KEY": key}
     try:
         return subprocess.run(
             ["docker", "run", "-d", f"--name={name}", f"--network={NETWORK}", *HARDENING]
             + [f"--label={LABEL}={deadline}"]
-            + [f"--env={k}={v}" for k, v in variables.items()]
+            + [f"--env=DAMASCUS_RELAY_KEY={key}"]
             + [image, *argv],
             capture_output=True,
             text=True,

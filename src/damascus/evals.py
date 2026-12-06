@@ -10,9 +10,10 @@ capped by tokens and messages, not by wall clock.
 """
 
 import asyncio
-import re
 import subprocess
+import tomllib
 from pathlib import Path
+from typing import Any
 
 from inspect_ai import Task, task
 from inspect_ai.dataset import Sample
@@ -22,7 +23,7 @@ from inspect_ai.util import sandbox
 from inspect_swe import mini_swe_agent
 
 from damascus import scoring
-from damascus.evalset import ROOT, TASKS
+from damascus.evalset import ROOT, TASKS, docker_build
 
 MEMORY = ROOT / "evals" / "memory" / "openai-agents-python.md"
 COMPOSE = ROOT / "data" / "compose"
@@ -43,32 +44,27 @@ _SERVICE = """services:
 """
 
 
-def _meta(folder: Path, key: str) -> str:
-    found = re.search(rf'^{key} = "([^"]+)"', (folder / "task.toml").read_text(), re.MULTILINE)
-    assert found, f"{folder}: no {key}"
-    return found[1]
+def _toml(folder: Path) -> dict[str, Any]:
+    return tomllib.loads((folder / "task.toml").read_text())
 
 
 def build_image(folder: Path) -> str:
     """Build the task's image unless it exists; returns its name."""
-    image = _meta(folder, "docker_image")
+    task = _toml(folder)
+    image: str = task["environment"]["docker_image"]
     present = subprocess.run(
         ["docker", "image", "inspect", image], capture_output=True, check=False
     )
     if present.returncode != 0:
-        base = _meta(folder, "base_commit")
-        subprocess.run(
-            ["docker", "build", "-q", "--target", "task", "--build-arg", f"LOCK_AT={base}"]
-            + ["--build-arg", f"BASE_COMMIT={base}", "-t", image, str(ROOT)],
-            capture_output=True,
-            check=True,
-        )
+        base = task["metadata"]["base_commit"]
+        args = ("--build-arg", f"LOCK_AT={base}", "--build-arg", f"BASE_COMMIT={base}")
+        docker_build("--target", "task", *args, "-t", image)
     return image
 
 
 def samples(limit: int | None) -> list[Sample]:
     # oldest first, so a small limit takes the same tasks every time
-    folders = sorted(TASKS.iterdir(), key=lambda f: _meta(f, "merged_at"))[:limit]
+    folders = sorted(TASKS.iterdir(), key=lambda f: _toml(f)["metadata"]["merged_at"])[:limit]
     COMPOSE.mkdir(parents=True, exist_ok=True)
     out: list[Sample] = []
     for folder in folders:

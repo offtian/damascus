@@ -7,7 +7,7 @@ BASE, MERGE = "a" * 40, "b" * 40
 
 def _log(subject: str, *changes: str) -> str:
     raw = "".join(f":100644 100644 111 222 {c}\n" for c in changes)
-    return f"@{MERGE} {BASE} 2026-07-02T10:00:00+00:00 {subject}\n\n{raw}"
+    return f"@{MERGE} 2026-07-02T10:00:00+00:00 {BASE} {subject}\n\n{raw}"
 
 
 SOURCE, TEST = "M\tsrc/agents/run.py", "A\ttests/sandbox/test_run.py"

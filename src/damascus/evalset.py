@@ -27,6 +27,7 @@ from typing import Annotated
 
 from pydantic import StringConstraints, ValidationError
 
+from damascus.boxes import HARDENING
 from damascus.contracts import Frozen
 
 REPO = "openai/openai-agents-python"
@@ -78,7 +79,9 @@ def parse_log(log: str) -> list[Candidate]:
     found: list[Candidate] = []
     for block in filter(None, log.split("\n@")):
         header, *lines = block.lstrip("@").splitlines()
-        merge, base, merged_at, subject = header.split(" ", 3)
+        # %P lists every parent; only the first is the commit the PR landed on
+        merge, merged_at, base, *rest = header.split(" ")
+        subject = " ".join(p for p in rest if not re.fullmatch(r"[0-9a-f]{40}", p))
         number = re.search(r"\(#(\d+)\)$", subject)
         changes = [line.split("\t") for line in lines if line.startswith(":")]
         paths = {path: meta.split()[4] for meta, path in changes}  # path -> A, M or D
@@ -131,8 +134,19 @@ def _docker(*args: str, stdin: str | None = None, timeout: float | None = None) 
     return done.stdout
 
 
-def _git(*args: str) -> str:
-    return _docker("run", "--rm", "--network", "none", HISTORY_IMAGE, "git", "-C", "/seed", *args)
+def _git(*args: str, stdin: str | None = None) -> str:
+    return _docker(
+        "run",
+        "--rm",
+        "-i",
+        "--network=none",
+        HISTORY_IMAGE,
+        "git",
+        "-C",
+        "/seed",
+        *args,
+        stdin=stdin,
+    )
 
 
 def candidates() -> list[Candidate]:
@@ -143,21 +157,10 @@ def candidates() -> list[Candidate]:
         "--no-renames",
         "--raw",
         f"--since={SPLIT_DATE}T00:00:00Z",
-        "--format=@%H %P %cI %s",
+        "--format=@%H %cI %P %s",
     )
-    # %P lists every parent; only the first is the commit the PR landed on.
-    log = re.sub(r"^(@\w{40} \w{40})(?: \w{40})+", r"\1", log, flags=re.MULTILINE)
     found = parse_log(log)
-    locks = _docker(
-        "run",
-        "--rm",
-        "-i",
-        "--network",
-        "none",
-        HISTORY_IMAGE,
-        "git",
-        "-C",
-        "/seed",
+    locks = _git(
         "cat-file",
         "--batch-check=%(objectname)",
         stdin="".join(f"{c.base}:uv.lock\n" for c in found),
@@ -169,21 +172,11 @@ def _image(candidate: Candidate) -> str:
     return f"damascus-seed:{candidate.lock[:12]}"
 
 
-def _docker_build(*args: str) -> None:
+def docker_build(*args: str) -> None:
     _docker("build", "-q", *args, str(ROOT), timeout=900)
 
 
-_BOX_FLAGS = (
-    "--network=none",
-    "--cap-drop=ALL",
-    "--security-opt=no-new-privileges",
-    "--read-only",
-    "--tmpfs=/tmp:exec",  # upstream tests run helper scripts they write there
-    "--tmpfs=/work:uid=1000,gid=1000,exec",
-    "--pids-limit=256",
-    "--memory=2g",
-    "--cpus=2",
-)
+_BOX_FLAGS = ("--network=none", *HARDENING)
 
 # Runs inside the box. The test modules are taken from the merge commit for both halves.
 _BOX_SCRIPT = """
@@ -261,10 +254,12 @@ def validate(candidate: Candidate) -> Validation:
     return classify(candidate, outcomes)
 
 
-def load(path: Path = RESULTS) -> list[Validation]:
-    if not path.exists():
+def load() -> list[Validation]:
+    if not RESULTS.exists():
         return []
-    return [Validation.model_validate_json(line) for line in path.read_text().splitlines() if line]
+    return [
+        Validation.model_validate_json(line) for line in RESULTS.read_text().splitlines() if line
+    ]
 
 
 def _record(results: Iterable[Validation]) -> None:
@@ -278,7 +273,7 @@ def _record(results: Iterable[Validation]) -> None:
 
 
 def build(limit: int | None, jobs: int) -> None:
-    _docker_build("--target", "seed-history", "-t", HISTORY_IMAGE)
+    docker_build("--target", "seed-history", "-t", HISTORY_IMAGE)
     done = {v.candidate.merge for v in load()}
     todo = [c for c in candidates() if c.merge not in done][:limit]
     by_lock: dict[str, list[Candidate]] = {}
@@ -288,7 +283,7 @@ def build(limit: int | None, jobs: int) -> None:
     with ThreadPoolExecutor(jobs) as pool:
         for group in by_lock.values():
             try:
-                _docker_build(
+                docker_build(
                     "--target",
                     "seed",
                     "--build-arg",
