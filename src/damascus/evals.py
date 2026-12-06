@@ -115,4 +115,7 @@ def memory_ab(memory: bool = False, limit: int | None = None) -> Task:
         # Turns, not tokens: a token cap would charge the memory text on every turn and so
         # give the memory arm fewer turns. Tokens are recorded in the log either way.
         turn_limit=100,
+        # a failed run is logged as an error and the sweep carries on; `inspect eval-retry`
+        # re-runs only the failures
+        fail_on_error=False,
     )
