@@ -31,7 +31,7 @@ from test_slack_surface import (
 )
 
 from damascus import db, orchestrator, progress, service, settings
-from damascus.chat import Button, Chat, ticket_id_for
+from damascus.chat import Button, Chat, ticket_id_for, ticket_repos
 from damascus.contracts import Budget
 from damascus.settings import Settings
 
@@ -311,6 +311,29 @@ def test_each_repository_with_a_ticket_is_polled_and_one_failing_does_not_stop_t
     assert added == 4  # opened and merged, in each of the two repositories that work
     assert set(polled) == {"acme/first", "acme/third"}
     assert "reconcile of acme/broken failed" in caplog.text
+
+
+def test_a_ticket_id_in_another_repository_is_not_ours(
+    monkeypatch: pytest.MonkeyPatch, postgres_url: str
+) -> None:
+    use(monkeypatch, database_url=postgres_url)
+    builds = FakeBuilds()
+    with psycopg.connect(postgres_url, autocommit=True) as conn:
+        ticket = ticket_in(conn, "acme/home", builds)
+        ticket_in(conn, "acme/other", builds)
+    lookalike = pull(ticket, number(), state="closed", merged_at=stamp(), closed_at=stamp())
+
+    def token_for(repo: str, app_id: str, key: Path, permissions: dict[str, str]) -> str:
+        return repo
+
+    def api(method: str, path: str, token: str, body: dict[str, Any] | None) -> Any:
+        # acme/other's list holds a pull request on the branch of acme/home's ticket
+        return [lookalike] if token == "acme/other" and "/reviews" not in path else []
+
+    assert service.reconcile_here("1", Path("k"), builds, token_for, api) == 0
+    assert builds.merged_calls == []
+    with psycopg.connect(postgres_url) as conn:
+        assert "acme/home" in ticket_repos(conn)  # its own pull request is still to be polled
 
 
 def test_no_tickets_means_nothing_to_poll(monkeypatch: pytest.MonkeyPatch) -> None:

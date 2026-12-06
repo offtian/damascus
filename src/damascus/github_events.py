@@ -7,9 +7,10 @@ nothing. The facts are PR opened, review approved, changes requested or commente
 without a merge, and reverted within 14 days of the merge.
 
 Only a pull request on a branch the factory named (`ticket-<id>-r<n>`) for a ticket a thread
-produced is ours; every other delivery is ignored. A merge also moves the thread to DONE, a close
-without a merge to ABANDONED, records the merge on the ticket's outcome row (see `outcomes`) and
-tells the ticket's workflow, which is waiting for it. No review text is stored.
+produced for this repository is ours; every other delivery is ignored. A merge also moves the
+thread to DONE, a close without a merge to ABANDONED, records the merge on the ticket's outcome
+row (see `outcomes`) and tells the ticket's workflow, which is waiting for it. No review text is
+stored.
 
 Webhooks need an address GitHub can reach, which a Mac behind a router does not have; without one,
 `reconcile` run often enough does the same work by polling.
@@ -108,7 +109,8 @@ class GitHubEvents:
             return None
         ticket_id = UUID(found.group(1))
         known = self._conn.execute(
-            "select 1 from thread_drafts where ticket_id = %s", (ticket_id,)
+            "select 1 from thread_drafts where ticket_id = %s and repo = %s",
+            (ticket_id, self._repo),
         ).fetchone()
         return (ticket_id, int(found.group(2))) if known else None
 
