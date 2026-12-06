@@ -33,6 +33,25 @@ log = logging.getLogger(__name__)
 type Conn = psycopg.Connection[tuple[object, ...]]
 
 
+def ticket_repos(conn: Conn) -> list[str]:
+    """The repositories with a ticket that has no merge or close recorded yet, which is where a
+    pull request may still change; each once, in name order."""
+    rows = conn.execute(
+        "select distinct d.repo from thread_drafts d where d.repo is not null"
+        " and not exists (select 1 from github_outcomes o where o.ticket_id = d.ticket_id"
+        " and o.kind in ('MERGED', 'CLOSED')) order by d.repo"
+    )
+    return [str(row[0]) for row in rows]
+
+
+def has_ticket_in(conn: Conn, repo: str) -> bool:
+    """True if any ticket here was made for `repo`."""
+    return (
+        conn.execute("select 1 from thread_drafts where repo = %s limit 1", (repo,)).fetchone()
+        is not None
+    )
+
+
 class Reply(StrEnum):
     IGNORED = "IGNORED"  # not on the allowlist, a repeat, or nothing to do in this state
     NOTED = "NOTED"  # a message while the spec agent is already drafting
@@ -113,8 +132,8 @@ class Chat:
                 revision += 1
                 self._conn.execute(
                     "insert into thread_drafts (channel, thread_ts, revision, ticket_id,"
-                    " base_commit, spec, acceptance_tests, file_scope)"
-                    " values (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb)",
+                    " base_commit, spec, acceptance_tests, file_scope, repo)"
+                    " values (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s)",
                     (
                         channel,
                         thread_ts,
@@ -124,6 +143,7 @@ class Chat:
                         draft.spec,
                         json.dumps(draft.acceptance_tests),
                         json.dumps(draft.file_scope),
+                        self._repo,
                     ),
                 )
             return revision

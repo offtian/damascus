@@ -5,6 +5,7 @@ import hmac
 import json
 import socket
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
@@ -143,3 +144,64 @@ def test_a_receiver_without_a_secret_cannot_be_made(recorder: Recorder) -> None:
 def test_it_is_off_and_on_the_loopback_address_by_default() -> None:
     assert settings.Settings().webhook_host == "127.0.0.1"
     assert settings.Settings().webhook_enabled is False
+
+
+def connect(url: str) -> socket.socket:
+    host, port = url.removeprefix("http://").split("/")[0].split(":")
+    return socket.create_connection((host, int(port)), timeout=10)
+
+
+def request_line(extra: str) -> bytes:
+    return f"POST {webhook.PATH} HTTP/1.1\r\n{extra}".encode()
+
+
+def test_odd_headers_get_an_answer_not_a_crash(url: str, recorder: Recorder) -> None:
+    with connect(url) as sock:
+        sock.sendall(
+            request_line("Content-Length: 7\r\nX-GitHub-Event: ping\r\n")
+            + b"X-Hub-Signature-256: sha256=\xe9\xe9\r\n\r\n"
+            + b'{"a":1}'
+        )
+        assert sock.recv(100).startswith(b"HTTP/1.0 401")
+    with connect(url) as sock:
+        sock.sendall(request_line(f"Content-Length: {'9' * 5000}\r\n\r\n"))
+        assert sock.recv(100).startswith(b"HTTP/1.0 413")
+    assert recorder.calls == []
+
+
+def test_a_client_that_trickles_bytes_is_dropped(
+    url: str, recorder: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(webhook, "READ_DEADLINE_SECONDS", 0.5)
+    with connect(url) as sock:
+        sock.sendall(f"POST {webhook.PATH} HTTP/1.1\r\n".encode())
+        for _ in range(20):  # each read is well inside the per-read timeout
+            time.sleep(0.1)
+            try:
+                sock.sendall(b"X-A: b\r\n")
+            except OSError:
+                break
+        else:
+            pytest.fail("the server kept a client that never finished its request")
+    assert recorder.calls == []
+
+
+def test_connections_over_the_cap_are_closed(
+    recorder: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(webhook, "MAX_CONNECTIONS", 2)
+    server = webhook.make_server("127.0.0.1", 0, SECRET, LIMIT, recorder)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    address = (str(server.server_address[0]), int(server.server_address[1]))
+    try:
+        held = [socket.create_connection(address, timeout=5) for _ in range(2)]
+        for sock in held:
+            sock.sendall(b"POST /github HTTP/1.1\r\n")  # started, never finished
+        time.sleep(0.3)
+        with socket.create_connection(address, timeout=5) as third:
+            assert third.recv(10) == b""  # closed without an answer
+        for sock in held:
+            sock.close()
+    finally:
+        server.shutdown()
+        server.server_close()

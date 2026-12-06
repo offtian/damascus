@@ -16,9 +16,23 @@ import psycopg
 import pytest
 from pg_env import cluster
 from test_orchestrator import dev_server
-from test_slack_surface import REPO, FakeBuilds, number, pull, run, stamp, ticket_of
+from test_slack_surface import (
+    REPO,
+    USER,
+    FakeBuilds,
+    drafted,
+    eid,
+    number,
+    pull,
+    run,
+    stamp,
+    thread,
+    ticket_of,
+)
 
 from damascus import db, orchestrator, progress, service, settings
+from damascus.chat import Button, Chat, ticket_id_for
+from damascus.contracts import Budget
 from damascus.settings import Settings
 
 NEVER = 10**9
@@ -126,6 +140,18 @@ def test_a_job_already_stopped_does_not_tick() -> None:
     assert asyncio.run(scenario()) == 0
 
 
+def test_a_second_signal_leaves_at_once() -> None:
+    async def scenario() -> tuple[list[int], bool, bool]:
+        stop, left = asyncio.Event(), list[int]()
+        interrupts = service.Interrupts(stop, left.append)
+        interrupts()
+        first = stop.is_set(), list(left)
+        interrupts()
+        return left, first == (True, []), stop.is_set()
+
+    assert asyncio.run(scenario()) == ([1], True, True)
+
+
 # Which jobs a process can run
 
 
@@ -143,7 +169,7 @@ def build(env: dict[str, str], post: progress.Post | None = None) -> list[servic
 def test_without_app_credentials_only_reconcile_is_off(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    use(monkeypatch, github_repo=REPO)
+    use(monkeypatch)
     with caplog.at_level(logging.WARNING):
         jobs = build({}, lambda channel, ts, text: None)
     assert names(jobs) == ["flush"]
@@ -155,29 +181,29 @@ def test_without_app_credentials_only_reconcile_is_off(
 def test_a_key_path_that_is_not_a_file_disables_reconcile(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    use(monkeypatch, github_repo=REPO)
+    use(monkeypatch)
     assert (
         names(build({"DAMASCUS_APP_ID": "1", "DAMASCUS_APP_KEY": str(tmp_path / "x.pem")})) == []
     )
 
 
-def test_credentials_without_a_repository_disable_reconcile(
+def test_credentials_alone_are_enough_and_are_not_logged(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    use(monkeypatch)
+    use(monkeypatch)  # no repository is configured anywhere
     key = tmp_path / "key.pem"
     key.write_text("not a real key")
-    with caplog.at_level(logging.WARNING):
-        jobs = build({"DAMASCUS_APP_ID": "1", "DAMASCUS_APP_KEY": str(key)})
-    assert names(jobs) == []
-    assert "DAMASCUS_GITHUB_REPO" in caplog.text
+    with caplog.at_level(logging.INFO):
+        jobs = build({"DAMASCUS_APP_ID": "1234567", "DAMASCUS_APP_KEY": str(key)})
+    assert names(jobs) == ["reconcile"]
     assert "not a real key" not in caplog.text
+    assert "1234567" not in caplog.text
 
 
 def test_everything_given_means_both_jobs_on_the_settings_intervals(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    use(monkeypatch, github_repo=REPO, reconcile_seconds=111, flush_seconds=22)
+    use(monkeypatch, reconcile_seconds=111, flush_seconds=22)
     key = tmp_path / "key.pem"
     key.write_text("pem")
     env = {"DAMASCUS_APP_ID": "1", "DAMASCUS_APP_KEY": str(key)}
@@ -191,9 +217,9 @@ def test_the_webhook_needs_the_setting_and_a_secret(
     async def make(env: dict[str, str]) -> object:
         return service.build_webhook(env, FakeBuilds(), asyncio.get_running_loop())
 
-    use(monkeypatch, github_repo=REPO)
+    use(monkeypatch)
     assert asyncio.run(make({"DAMASCUS_WEBHOOK_SECRET": "s"})) is None  # off by default
-    use(monkeypatch, github_repo=REPO, webhook_enabled=True)
+    use(monkeypatch, webhook_enabled=True)
     with caplog.at_level(logging.WARNING):
         assert asyncio.run(make({"DAMASCUS_WEBHOOK_SECRET": ""})) is None
     assert "DAMASCUS_WEBHOOK_SECRET" in caplog.text
@@ -239,12 +265,66 @@ def test_a_poll_stores_what_the_api_says_and_asks_for_a_read_only_token(
         return [merged] if path.startswith(f"/repos/{REPO}/pulls?") else []
 
     poll: Callable[[], int] = lambda: service.reconcile_here(  # noqa: E731
-        REPO, "1", Path("k"), builds, token_for, api
+        "1", Path("k"), builds, token_for, api
     )
     assert poll() == 2  # opened and merged
-    assert poll() == 0  # nothing new the second time
-    assert asked == [{"pull_requests": "read"}] * 2
+    assert poll() == 0  # the ticket is finished, so there is nothing left to poll
+    assert asked == [{"pull_requests": "read"}]
     assert next(call[:2] for call in builds.merged_calls) == (ticket, 1)
+
+
+def ticket_in(conn: psycopg.Connection[tuple[object, ...]], repo: str, builds: FakeBuilds) -> UUID:
+    """A ticket started from a thread for `repo`."""
+    channel, ts = thread()
+    budget = Budget(max_turns=10, max_tokens=1000, max_minutes=60)
+    chat = Chat(conn, builds, allowed=frozenset({USER}), repo=repo, budget=budget)
+    run(drafted(chat, channel, ts))
+    run(chat.on_button(USER, channel, ts, eid(), Button.APPROVE, 1))
+    return ticket_id_for(channel, ts, 1)
+
+
+def test_each_repository_with_a_ticket_is_polled_and_one_failing_does_not_stop_the_rest(
+    monkeypatch: pytest.MonkeyPatch, postgres_url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    use(monkeypatch, database_url=postgres_url)
+    builds = FakeBuilds()
+    with psycopg.connect(postgres_url, autocommit=True) as conn:
+        first = ticket_in(conn, "acme/first", builds)
+        ticket_in(conn, "acme/broken", builds)
+        third = ticket_in(conn, "acme/third", builds)
+    polled: list[str] = []
+
+    def token_for(repo: str, app_id: str, key: Path, permissions: dict[str, str]) -> str:
+        if repo == "acme/broken":
+            raise RuntimeError("no installation here")
+        return repo
+
+    def api(method: str, path: str, token: str, body: dict[str, Any] | None) -> Any:
+        polled.append(token)
+        if "/reviews" in path or not path.startswith(f"/repos/{token}/pulls?"):
+            return []
+        ticket = {"acme/first": first, "acme/third": third}[token]
+        return [pull(ticket, number(), state="closed", merged_at=stamp(), closed_at=stamp())]
+
+    with caplog.at_level(logging.ERROR):
+        added = service.reconcile_here("1", Path("k"), builds, token_for, api)
+    assert added == 4  # opened and merged, in each of the two repositories that work
+    assert set(polled) == {"acme/first", "acme/third"}
+    assert "reconcile of acme/broken failed" in caplog.text
+
+
+def test_no_tickets_means_nothing_to_poll(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pg_env import cluster as fresh
+
+    with fresh() as url:
+        with psycopg.connect(url) as conn:
+            db.migrate(conn)
+        use(monkeypatch, database_url=url)
+
+        def never(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("nothing should be asked of GitHub")
+
+        assert service.reconcile_here("1", Path("k"), FakeBuilds(), never, never) == 0
 
 
 def test_a_signed_delivery_reaches_the_handlers_and_is_stored_once(
@@ -253,7 +333,6 @@ def test_a_signed_delivery_reaches_the_handlers_and_is_stored_once(
     use(
         monkeypatch,
         database_url=postgres_url,
-        github_repo=REPO,
         webhook_enabled=True,
         webhook_port=0,
     )
@@ -268,7 +347,16 @@ def test_a_signed_delivery_reaches_the_handlers_and_is_stored_once(
             "pull_request": pull(ticket, n, state="closed", merged_at=stamp(), closed_at=stamp()),
         }
     ).encode()
-    signature = "sha256=" + hmac.new(b"s3cret", body, hashlib.sha256).hexdigest()
+    stranger = json.dumps(
+        {
+            "action": "closed",
+            "repository": {"full_name": "stranger/elsewhere"},
+            "pull_request": pull(ticket, number(), state="closed", merged_at=stamp()),
+        }
+    ).encode()
+
+    def sign(data: bytes) -> str:
+        return "sha256=" + hmac.new(b"s3cret", data, hashlib.sha256).hexdigest()
 
     async def scenario() -> list[int]:
         env = {"DAMASCUS_WEBHOOK_SECRET": "s3cret"}
@@ -276,21 +364,24 @@ def test_a_signed_delivery_reaches_the_handlers_and_is_stored_once(
         assert server is not None
         threading.Thread(target=server.serve_forever, daemon=True).start()
         host, port = server.server_address[:2]
-        request = urllib.request.Request(
-            f"http://{host}:{port}/github",
-            data=body,
-            headers={"X-Hub-Signature-256": signature, "X-GitHub-Event": "pull_request"},
-        )
+
+        def post(data: bytes) -> urllib.request.Request:
+            return urllib.request.Request(
+                f"http://{host}:{port}/github",
+                data=data,
+                headers={"X-Hub-Signature-256": sign(data), "X-GitHub-Event": "pull_request"},
+            )
+
         try:
             return [
-                (await asyncio.to_thread(urllib.request.urlopen, request, None, 10)).status
-                for _ in range(2)
+                (await asyncio.to_thread(urllib.request.urlopen, post(data), None, 10)).status
+                for data in (body, body, stranger)
             ]
         finally:
             await asyncio.to_thread(server.shutdown)
             server.server_close()
 
-    assert asyncio.run(scenario()) == [204, 204]
+    assert asyncio.run(scenario()) == [204, 204, 204]
     with psycopg.connect(postgres_url) as conn:
         found = conn.execute(
             "select kind from github_outcomes where repo = %s and pr_number = %s order by seq",
@@ -298,6 +389,11 @@ def test_a_signed_delivery_reaches_the_handlers_and_is_stored_once(
         ).fetchall()
     assert [row[0] for row in found] == ["OPENED", "MERGED"]  # the repeat added nothing
     assert len(builds.merged_calls) == 2  # the workflow is told again, which is harmless
+    with psycopg.connect(postgres_url) as conn:  # the delivery for the stranger left no trace
+        row = conn.execute(
+            "select count(*) from github_outcomes where repo = 'stranger/elsewhere'"
+        ).fetchone()
+    assert row == (0,)
 
 
 def test_calls_from_another_thread_run_on_the_loop_that_owns_the_client() -> None:

@@ -77,10 +77,8 @@ class Settings(BaseSettings):
     temporal_address: str = "localhost:7233"
     temporal_namespace: str = "default"
 
-    # The long-running service. The repository is `owner/name`; reconcile has nothing to read
-    # until it is set. Secrets (the App key, the webhook secret) are never settings, since every
-    # setting is handed to every box.
-    github_repo: str = ""
+    # The long-running service. Secrets (the App key, the webhook secret) are never settings,
+    # since every setting is handed to every box.
     reconcile_seconds: int = Field(default=300, gt=0)  # between polls of GitHub for outcomes
     flush_seconds: int = Field(default=15, gt=0)  # between sends of the queued thread posts
     webhook_enabled: bool = False

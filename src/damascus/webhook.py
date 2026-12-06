@@ -12,8 +12,11 @@ unread), the body is read in full, its signature matches the secret, and only th
 that failed is answered with 500 and GitHub's redelivery, or the next reconcile, picks it up.
 """
 
+import contextlib
 import json
 import logging
+import socket
+import threading
 from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,7 +27,10 @@ from damascus.github_events import verify_signature
 log = logging.getLogger(__name__)
 
 PATH = "/github"
-READ_TIMEOUT_SECONDS = 10  # a client that stalls mid-request is dropped
+READ_TIMEOUT_SECONDS = 10  # one read that stalls drops the client
+READ_DEADLINE_SECONDS = 30  # a client that trickles bytes is dropped when the request is not in
+MAX_CONNECTIONS = 16  # open at once; one more is closed unanswered
+MAX_DIGITS = 12  # of a declared length; more is refused before it is turned into a number
 
 type Deliver = Callable[[str, dict[str, Any]], object]  # event name, payload; raises on failure
 
@@ -39,6 +45,19 @@ def make_server(
 
     class Handler(BaseHTTPRequestHandler):
         timeout = READ_TIMEOUT_SECONDS
+        deadline: threading.Timer | None = None
+
+        def handle(self) -> None:
+            self.deadline = threading.Timer(READ_DEADLINE_SECONDS, self.drop)
+            self.deadline.start()
+            try:
+                super().handle()
+            finally:
+                self.deadline.cancel()
+
+        def drop(self) -> None:
+            with contextlib.suppress(OSError):
+                self.connection.shutdown(socket.SHUT_RDWR)
 
         def log_message(self, format: str, *args: Any) -> None:
             log.debug("webhook: " + format, *args)
@@ -64,9 +83,11 @@ def make_server(
                 declared.isascii() and declared.isdigit()
             ):
                 return self.reply(HTTPStatus.LENGTH_REQUIRED)
-            if int(declared) > max_bytes:
+            if len(declared) > MAX_DIGITS or int(declared) > max_bytes:
                 return self.reply(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
             body = self.rfile.read(int(declared))
+            if self.deadline is not None:
+                self.deadline.cancel()  # the deadline is for reading; handling may take longer
             if len(body) < int(declared):
                 return self.reply(HTTPStatus.BAD_REQUEST)
             if not verify_signature(secret, body, self.headers.get("X-Hub-Signature-256")):
@@ -86,4 +107,19 @@ def make_server(
                 return self.reply(HTTPStatus.INTERNAL_SERVER_ERROR)
             return self.reply(HTTPStatus.NO_CONTENT)
 
-    return ThreadingHTTPServer((host, port), Handler)
+    class Server(ThreadingHTTPServer):
+        slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+        def process_request(self, request: Any, client_address: Any) -> None:
+            if self.slots.acquire(blocking=False):
+                super().process_request(request, client_address)
+            else:
+                self.shutdown_request(request)
+
+        def process_request_thread(self, request: Any, client_address: Any) -> None:
+            try:
+                super().process_request_thread(request, client_address)
+            finally:
+                self.slots.release()
+
+    return Server((host, port), Handler)

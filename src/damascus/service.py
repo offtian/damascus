@@ -13,8 +13,10 @@ the stop event), so a Slack app is wired in by passing them. Without a sender th
 stay queued.
 
 GitHub is polled with a read-only installation token, minted for each run. Without the App's id
-and key (`DAMASCUS_APP_ID`, `DAMASCUS_APP_KEY`) or the repository setting, reconcile is off and
-the log says which is missing. The webhook secret is read from `DAMASCUS_WEBHOOK_SECRET`. None of
+and key (`DAMASCUS_APP_ID`, `DAMASCUS_APP_KEY`), reconcile is off and the log says which is
+missing. The service is not tied to a repository: reconcile polls each repository that a ticket
+here (`thread_drafts.repo`) was made for and that has an unfinished ticket, and a webhook for any
+other repository is ignored. The webhook secret is read from `DAMASCUS_WEBHOOK_SECRET`. None of
 these is a setting, since settings are handed to every box, and none is logged.
 """
 
@@ -22,6 +24,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 import signal
 import threading
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
@@ -29,13 +32,13 @@ from dataclasses import dataclass
 from datetime import timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from temporalio.worker import Worker
 
-from damascus import db, orchestrator, pr, progress, settings, tickets, webhook
-from damascus.contracts import WorkPackage
+from damascus import chat, db, orchestrator, pr, progress, settings, tickets, webhook
+from damascus.contracts import REPO_PATTERN, WorkPackage
 from damascus.github_events import GitHubEvents
 from damascus.tickets import Builds, TemporalBuilds
 
@@ -109,18 +112,27 @@ class OnLoop:
 
 
 def reconcile_here(
-    repo: str,
     app_id: str,
     key: Path,
     builds: Builds,
     token_for: Callable[..., str] = pr.installation_token,
     api: pr.Api = pr.api,
 ) -> int:
-    """One poll, on the calling thread: a fresh read-only token, a connection of its own, the
-    outcomes that were missing. It blocks, so the service runs it off the worker's loop."""
-    token = token_for(repo, app_id, key, permissions=READ_ONLY)
+    """One poll of every repository with a ticket still open, on the calling thread: for each, a
+    fresh read-only token and a connection of its own; the outcomes that were missing. One
+    repository failing is logged and the rest are still polled. It blocks, so the service runs
+    it off the worker's loop."""
     with db.connect() as conn:
-        return asyncio.run(GitHubEvents(conn, builds, repo=repo).reconcile(api, token))
+        repos = chat.ticket_repos(conn)
+    added = 0
+    for repo in repos:
+        try:
+            token = token_for(repo, app_id, key, permissions=READ_ONLY)
+            with db.connect() as conn:
+                added += asyncio.run(GitHubEvents(conn, builds, repo=repo).reconcile(api, token))
+        except Exception:
+            log.exception("reconcile of %s failed", repo)
+    return added
 
 
 def flush_here(post: progress.Post) -> int:
@@ -141,7 +153,6 @@ def build_jobs(
     missing = [
         name
         for name, absent in (
-            ("DAMASCUS_GITHUB_REPO", not values.github_repo),
             ("DAMASCUS_APP_ID", not env.get("DAMASCUS_APP_ID")),
             ("DAMASCUS_APP_KEY", not Path(env.get("DAMASCUS_APP_KEY", "")).is_file()),
         )
@@ -150,15 +161,11 @@ def build_jobs(
     if missing:
         log.warning("reconcile is off; missing or unusable: %s", ", ".join(missing))
     else:
-        repo, app_id, key = (
-            values.github_repo,
-            env["DAMASCUS_APP_ID"],
-            Path(env["DAMASCUS_APP_KEY"]),
-        )
+        app_id, key = env["DAMASCUS_APP_ID"], Path(env["DAMASCUS_APP_KEY"])
         on_loop = OnLoop(builds, loop)
 
         async def reconcile() -> None:
-            added = await asyncio.to_thread(reconcile_here, repo, app_id, key, on_loop)
+            added = await asyncio.to_thread(reconcile_here, app_id, key, on_loop)
             if added:
                 log.info("reconcile stored %d outcomes that no delivery brought", added)
 
@@ -185,14 +192,29 @@ def build_webhook(
     if not values.webhook_enabled:
         return None
     secret = env.get("DAMASCUS_WEBHOOK_SECRET", "")
-    if not secret or not values.github_repo:
-        log.warning("the webhook server is off: it needs DAMASCUS_WEBHOOK_SECRET and a repository")
+    if not secret:
+        log.warning("the webhook server is off: it needs DAMASCUS_WEBHOOK_SECRET")
         return None
-    events, repo = OnLoop(builds, loop), values.github_repo
+    events = OnLoop(builds, loop)
 
     def deliver(event: str, payload: dict[str, Any]) -> int:
+        """Hand a verified delivery to the handlers if it is for a repository we built in."""
+        repository: Any = payload.get("repository")
+        name: Any = (
+            cast(dict[str, Any], repository).get("full_name")
+            if isinstance(repository, dict)
+            else None
+        )
+        if not isinstance(name, str) or not re.fullmatch(REPO_PATTERN, name):
+            log.warning("webhook: a %s delivery named no valid repository", event)
+            return 0
         with db.connect() as conn:
-            return asyncio.run(GitHubEvents(conn, events, repo=repo).handle(event, payload))
+            if not chat.has_ticket_in(conn, name):
+                log.info(
+                    "webhook: ignoring a %s delivery for %s, which has no ticket here", event, name
+                )
+                return 0
+            return asyncio.run(GitHubEvents(conn, events, repo=name).handle(event, payload))
 
     return webhook.make_server(
         values.webhook_host,
@@ -248,17 +270,28 @@ async def serve(
     worker_task.result()  # a worker that died is the service's failure
 
 
+class Interrupts:
+    """The first signal asks for a clean stop; a second ends the process at once, which a tick
+    stuck in a blocking call would otherwise delay."""
+
+    def __init__(self, stop: asyncio.Event, leave: Callable[[int], object] = os._exit) -> None:
+        self._stop, self._leave, self._seen = stop, leave, 0
+
+    def __call__(self) -> None:
+        self._seen += 1
+        if self._seen == 1:
+            log.info("stopping")
+            self._stop.set()
+        else:
+            self._leave(1)
+
+
 async def run(
     post: progress.Post | None, jobs: Sequence[Job], listeners: Sequence[Listener]
 ) -> None:
     loop, stop = asyncio.get_running_loop(), asyncio.Event()
 
-    def on_signal() -> None:
-        log.info("stopping")
-        stop.set()
-        for number in (signal.SIGINT, signal.SIGTERM):
-            loop.remove_signal_handler(number)  # a second signal ends the process at once
-
+    on_signal = Interrupts(stop)
     for number in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(number, on_signal)
     await serve(stop, post=post, jobs=jobs, listeners=listeners)
