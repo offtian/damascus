@@ -10,7 +10,7 @@ agents:
     model_name: openai/qwen3.6:latest
     base_url: http://relay:8080/v1
     model_api_key_name: DAMASCUS_RELAY_KEY
-    # an explicit format keeps the base URL when a config file is also given
+    # Harbor ignores base_url when a config file is given, unless the API format is set
     model_api_format: openai_chat_completions
     kwargs:
       skip_install: true  # baked into the task image; the box cannot reach a package index
