@@ -10,6 +10,8 @@ def _job(
     name: str,
     trials: Mapping[str, float | None],
     cost: float | None = 0.0,
+    tokens: int | None = 1000,
+    priced: bool = True,
     invalid: tuple[str, ...] = (),
 ) -> Path:
     job = root / name
@@ -19,7 +21,13 @@ def _job(
         trial.mkdir(parents=True)
         result: dict[str, object] = {
             "task_name": f"damascus/{task}",
-            "agent_result": {"cost_usd": cost},
+            "agent_result": {
+                "cost_usd": cost,
+                "n_input_tokens": tokens,
+                "n_output_tokens": tokens,
+                # Harbor writes 0.0 on top and null here when a model has no price
+                "model_usage": {"m": {"cost_usd": cost if priced else None}},
+            },
             "reward_valid": task not in invalid,
             "exception_info": None if task not in invalid else {"exception_type": "Stopped"},
             "verifier_result": None if reward is None else {"rewards": {"reward": reward}},
@@ -109,8 +117,26 @@ def test_the_smallest_detectable_lift_depends_on_the_task_count_alone(tmp_path: 
 def test_an_arm_with_no_cost_data_is_not_promoted(tmp_path: Path) -> None:
     ids = _ids(40)
     off = _job(tmp_path, "off", {t: float(i < 5) for i, t in enumerate(ids)}, cost=0.5)
-    on = _job(tmp_path, "on", {t: float(i < 25) for i, t in enumerate(ids)}, cost=None)
+    on = _job(tmp_path, "on", {t: float(i < 25) for i, t in enumerate(ids)}, None, tokens=None)
     report = compare(read_job(off), read_job(on))
     assert report.low > 0
     assert report.cost_per_solved_on is None
     assert not report.promote
+
+
+def test_a_model_with_no_price_is_compared_in_tokens(tmp_path: Path) -> None:
+    ids = _ids(40)
+    off = {t: float(i < 5) for i, t in enumerate(ids)}
+    on = {t: float(i < 25) for i, t in enumerate(ids)}
+    cheaper = compare(
+        read_job(_job(tmp_path, "a", off, tokens=2000, priced=False)),
+        read_job(_job(tmp_path, "b", on, tokens=1000, priced=False)),
+    )
+    assert cheaper.cost_basis == "tokens"
+    assert cheaper.promote
+    dearer = compare(
+        read_job(_job(tmp_path, "c", off, tokens=1000, priced=False)),
+        read_job(_job(tmp_path, "d", on, tokens=10000, priced=False)),
+    )
+    assert dearer.low > 0
+    assert not dearer.promote

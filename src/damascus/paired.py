@@ -5,8 +5,9 @@ both arms: no verifier result, `reward_valid: false` or a recorded exception, as
 errors or its budget stops it. So only tasks scored in both arms are paired. The lift is the mean
 of (second arm solved) minus (first arm solved) over those pairs. The report promotes the second
 arm only when the 95% percentile interval on that mean is above zero and its cost per solved
-task is no higher than the first arm's; a cost the run did not report counts as unknown, not
-zero.
+task is no higher than the first arm's. Cost is in dollars when every run reports a price, and
+in tokens otherwise (a local model has no price); a figure a run did not report is unknown,
+not zero.
 
     uv run python -m damascus.paired data/jobs/memory-off data/jobs/memory-on
 """
@@ -29,7 +30,8 @@ ASSUMED_SPREAD = 0.35
 
 class Trial(NamedTuple):
     solved: bool
-    cost: float | None  # None when the run did not report one
+    cost: float | None  # dollars; None when any model's price is unknown, as for a local model
+    tokens: int | None  # input and output tokens, None when not reported
 
 
 class Report(NamedTuple):
@@ -40,6 +42,7 @@ class Report(NamedTuple):
     minimum_detectable: float
     cost_per_solved_off: float | None
     cost_per_solved_on: float | None
+    cost_basis: str  # "dollars", or "tokens" when a price is unknown in either arm
     promote: bool
 
 
@@ -48,9 +51,17 @@ class _Verifier(BaseModel):
     rewards: dict[str, float]
 
 
+class _Usage(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    cost_usd: float | None = None
+
+
 class _AgentResult(BaseModel):
     model_config = ConfigDict(frozen=True)
     cost_usd: float | None = None
+    n_input_tokens: int | None = None
+    n_output_tokens: int | None = None
+    model_usage: dict[str, _Usage] = {}
 
 
 class _TrialResult(BaseModel):
@@ -71,32 +82,40 @@ def read_job(job: Path) -> dict[str, Trial]:
         result = _TrialResult.model_validate_json(path.read_text())
         if result.verifier_result is None or not result.reward_valid or result.exception_info:
             continue
-        cost = result.agent_result.cost_usd if result.agent_result else None
+        agent = result.agent_result or _AgentResult()
+        # Harbor writes 0.0 at the top when the per-model prices are unknown, so read those
+        prices = [u.cost_usd for u in agent.model_usage.values()] or [agent.cost_usd]
+        cost = None if None in prices else sum(p for p in prices if p is not None)
+        tokens = None
+        if agent.n_input_tokens is not None and agent.n_output_tokens is not None:
+            tokens = agent.n_input_tokens + agent.n_output_tokens
         reward = result.verifier_result.rewards["reward"]
-        trials[result.task_name] = Trial(reward >= 1.0, cost)
+        trials[result.task_name] = Trial(reward >= 1.0, cost, tokens)
     return trials
 
 
-def _cost_per_solved(trials: list[Trial]) -> float | None:
-    """Total cost over solved tasks; None if nothing was solved or a cost is unknown."""
-    solved = sum(t.solved for t in trials)
-    costs = [t.cost for t in trials]
-    if not solved or None in costs:
+def _per_solved(spend: list[float | int | None], solved: int) -> float | None:
+    """Total spend over solved tasks; None if nothing was solved or a figure is missing."""
+    if not solved or None in spend:
         return None
-    return sum(c for c in costs if c is not None) / solved
+    return sum(x for x in spend if x is not None) / solved
 
 
 def compare(off: dict[str, Trial], on: dict[str, Trial]) -> Report:
     tasks = sorted(off.keys() & on.keys())
     if not tasks:
-        return Report(0, 0.0, 0.0, 0.0, math.inf, None, None, False)
+        return Report(0, 0.0, 0.0, 0.0, math.inf, None, None, "dollars", False)
     off_trials = [off[t] for t in tasks]
     on_trials = [on[t] for t in tasks]
     diffs = [int(b.solved) - int(a.solved) for a, b in zip(off_trials, on_trials, strict=True)]
     rng = random.Random(0)  # fixed, so a report can be reproduced
     means = sorted(sum(rng.choices(diffs, k=len(diffs))) / len(diffs) for _ in range(RESAMPLES))
     low, high = means[int(0.025 * RESAMPLES)], means[int(0.975 * RESAMPLES) - 1]
-    cost_off, cost_on = _cost_per_solved(off_trials), _cost_per_solved(on_trials)
+    dollars = all(t.cost is not None for t in off_trials + on_trials)
+    spend_off = [t.cost if dollars else t.tokens for t in off_trials]
+    spend_on = [t.cost if dollars else t.tokens for t in on_trials]
+    cost_off = _per_solved(spend_off, sum(t.solved for t in off_trials))
+    cost_on = _per_solved(spend_on, sum(t.solved for t in on_trials))
     # a first arm that solved nothing leaves nothing to be dearer than; otherwise an unknown
     # cost on either side cannot show the second arm is no dearer
     no_dearer = not any(t.solved for t in off_trials) or (
@@ -110,6 +129,7 @@ def compare(off: dict[str, Trial], on: dict[str, Trial]) -> Report:
         minimum_detectable=Z_ALPHA_PLUS_BETA * ASSUMED_SPREAD / math.sqrt(len(diffs)),
         cost_per_solved_off=cost_off,
         cost_per_solved_on=cost_on,
+        cost_basis="dollars" if dollars else "tokens",
         promote=low > 0 and no_dearer,
     )
 
@@ -120,7 +140,10 @@ def main(argv: list[str]) -> None:
     print(f"paired tasks: {report.pairs} (scored: {len(off)} first arm, {len(on)} second)")
     print(f"lift: {report.lift:+.3f}, 95% interval [{report.low:+.3f}, {report.high:+.3f}]")
     print(f"smallest lift this many tasks can detect: about {report.minimum_detectable:.3f}")
-    print(f"cost per solved task: {report.cost_per_solved_off} -> {report.cost_per_solved_on}")
+    print(
+        f"{report.cost_basis} per solved task: "
+        f"{report.cost_per_solved_off} -> {report.cost_per_solved_on}"
+    )
     print(f"promote: {report.promote}")
 
 
