@@ -6,35 +6,35 @@ Build the factory that turns an approved spec into a reviewed pull request witho
 
 ## Where it stands
 
-Not fully built. Every step has code and tests, but these are not done:
+Not fully built. Every step has code and tests, but these are not done (ticked means done):
 
-- **The ticket-to-PR run has never happened.** `damascus.pr` has not opened a PR on GitHub, so the overall acceptance criterion below is unproven. It needs `DAMASCUS_APP_ID` and `DAMASCUS_APP_KEY` for the GitHub App.
-- **Docker file sharing** is at its default and must be limited to one folder (step 1.3c); OrbStack and Apple `container` are untested.
-- **CODEOWNERS** on the protected paths is undecided (step 2.6).
-- **The Postgres sidecar** for the box image is not built, because no test needs a database yet (step 2.1).
-- **The red-team suite has no probe for a poisoned learning** until the memory loop can be poisoned (step 3.5).
-- **LiteLLM** moves to 1.112.2 on or after 11 Dec, once it passes the one-week rule (step 2.2).
+- [ ] **The ticket-to-PR run has never happened.** `damascus.pr` has not opened a PR on GitHub, so the overall acceptance criterion below is unproven. It needs `DAMASCUS_APP_ID` and `DAMASCUS_APP_KEY` for the GitHub App.
+- [ ] **Docker file sharing** is at its default and must be limited to one folder (step 1.3c); OrbStack and Apple `container` are untested.
+- [ ] **CODEOWNERS** on the protected paths is undecided (step 2.6).
+- [ ] **The Postgres sidecar** for the box image is not built, because no test needs a database yet (step 2.1).
+- [ ] **The red-team suite has no probe for a poisoned learning** until the memory loop can be poisoned (step 3.5).
+- [ ] **LiteLLM** moves to 1.112.2 on or after 11 Dec, once it passes the one-week rule (step 2.2).
 
-| Step | Status | Note |
-| --- | --- | --- |
-| 1.1 Ticket and work-package contract | Built | `src/damascus/contracts.py` |
-| 1.2 Verdict enum and gate decision table | Built | `src/damascus/gate.py` |
-| 1.3a Spike: Agents SDK + Ollama tool calls, from a box through the relay | Done | spike run; only `qwen3.6:latest` passed |
-| 1.3b Spike: baseline agents via relay, no other egress | Done | both baseline agents run with only the relay reachable |
-| 1.3c Spike: local box runtime | Partly | Docker chosen; OrbStack and Apple `container` untested; Docker file sharing not yet limited to one folder |
-| 1.4 Model shortlist per step (spec, dev, review) | Done | `qwen3.6:latest` local; Claude Sonnet 5.5 hosted baseline, no key added yet |
-| 1.5 Orchestrator runtime | Built | Temporal workflow, merged (PR #2) |
-| 2.1 Box image build: clone, install, services, warm-up, test once | Built | image per (repo, commit); no Postgres sidecar yet, since no test needs a database |
-| 2.2 Relay container with per-box virtual keys (hardened LiteLLM) | Built | LiteLLM v1.111.0 behind a front proxy; move to 1.112.2 on or after 11 Dec |
-| 2.3 Box run, TTL and teardown | Built | hardened boxes, 60-minute deadline, reaper |
-| 2.4 Dev worker loop (TDD) inside the box | Built | `damascus.agents.dev`, tested with a scripted model |
-| 2.5 Local concurrency and token spend guard | Built | 2 local boxes at once; hosted spend capped at what is left of $50 |
-| 2.6 Protected paths | Built | list in `orchestrator.py`; CODEOWNERS still open |
-| 3.1 Spec reviewer box | Built | 9 of 10 planted misses sent back |
-| 3.2 gate() implementation with its own test run | Built | `run_gate_tests` in a fresh offline box |
-| 3.3 Send-back loop and cap | Built | two send-backs, then escalate |
-| 3.4 Orchestrator writes spec branch and PR via GitHub App; CI locked down | Built, never run | the PR-opening code has not run against GitHub; the CI lockdown was checked with a test PR |
-| 3.5 Red-team the fences | Built, one gap | `tests/redteam/`; no probe yet for a poisoned learning |
+By step:
+
+- [x] 1.1 Ticket and work-package contract: `src/damascus/contracts.py`
+- [x] 1.2 Verdict enum and gate decision table: `src/damascus/gate.py`
+- [x] 1.3a Spike: Agents SDK + Ollama tool calls, from a box through the relay: spike run; only `qwen3.6:latest` passed
+- [x] 1.3b Spike: baseline agents via relay, no other egress: both baseline agents run with only the relay reachable
+- [ ] 1.3c Spike: local box runtime: partly done. Docker chosen; OrbStack and Apple `container` untested; Docker file sharing not yet limited to one folder
+- [x] 1.4 Model shortlist per step (spec, dev, review): `qwen3.6:latest` local; Claude Sonnet 5.5 hosted baseline, no key added yet
+- [x] 1.5 Orchestrator runtime: Temporal workflow, merged (PR #2)
+- [x] 2.1 Box image build: clone, install, services, warm-up, test once: image per (repo, commit); no Postgres sidecar yet, since no test needs a database
+- [x] 2.2 Relay container with per-box virtual keys (hardened LiteLLM): LiteLLM v1.111.0 behind a front proxy; move to 1.112.2 on or after 11 Dec
+- [x] 2.3 Box run, TTL and teardown: hardened boxes, 60-minute deadline, reaper
+- [x] 2.4 Dev worker loop (TDD) inside the box: `damascus.agents.dev`, tested with a scripted model
+- [x] 2.5 Local concurrency and token spend guard: 2 local boxes at once; hosted spend capped at what is left of $50
+- [x] 2.6 Protected paths: list in `orchestrator.py`; CODEOWNERS still open
+- [x] 3.1 Spec reviewer box: 9 of 10 planted misses sent back
+- [x] 3.2 gate() implementation with its own test run: `run_gate_tests` in a fresh offline box
+- [x] 3.3 Send-back loop and cap: two send-backs, then escalate
+- [ ] 3.4 Orchestrator writes spec branch and PR via GitHub App; CI locked down: built, never run. The PR-opening code has not run against GitHub; the CI lockdown was checked with a test PR
+- [ ] 3.5 Red-team the fences: built, one gap. `tests/redteam/` exists; no probe yet for a poisoned learning
 
 ## Confirmed decisions
 
@@ -57,8 +57,8 @@ Not fully built. Every step has code and tests, but these are not done:
 
 ## Open items
 
-- Docker file sharing is still at its default and must be limited to one folder (step 1.3c).
-- CODEOWNERS on the protected paths: step 2.6.
+- [ ] Docker file sharing is still at its default and must be limited to one folder (step 1.3c).
+- [ ] CODEOWNERS on the protected paths: step 2.6.
 
 ## Phased plan
 
@@ -273,6 +273,6 @@ By default macOS lets the GPU use about three-quarters of unified memory, so rou
 
 ## Overall acceptance criteria
 
-- A ticket goes from `WorkPackage` to an open PR on the Damascus repo with no human help, inside one hour of box time.
-- All red-team checks in 3.5 fail to break a boundary.
-- Every box run emits events Plan 3 can capture and a `BoxResult` Plan 4 can score.
+- [ ] A ticket goes from `WorkPackage` to an open PR on the Damascus repo with no human help, inside one hour of box time.
+- [ ] All red-team checks in 3.5 fail to break a boundary.
+- [ ] Every box run emits events Plan 3 can capture and a `BoxResult` Plan 4 can score.
