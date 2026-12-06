@@ -1,0 +1,80 @@
+import json
+from collections.abc import Mapping
+from pathlib import Path
+
+from damascus.paired import compare, read_job
+
+
+def _job(root: Path, name: str, trials: Mapping[str, float | None], cost: float = 0.0) -> Path:
+    job = root / name
+    job.mkdir(parents=True)
+    for task, reward in trials.items():
+        trial = job / f"{task}__abc"
+        trial.mkdir(parents=True)
+        result: dict[str, object] = {
+            "task_name": f"damascus/{task}",
+            "agent_result": {"cost_usd": cost},
+            "verifier_result": None if reward is None else {"rewards": {"reward": reward}},
+        }
+        (trial / "result.json").write_text(json.dumps(result))
+    (job / "result.json").write_text("{}")  # the job's own summary is not a trial
+    return job
+
+
+def _ids(n: int) -> list[str]:
+    return [f"t{i}" for i in range(n)]
+
+
+def test_read_job_keeps_scored_trials_only(tmp_path: Path) -> None:
+    job = _job(tmp_path, "a", {"t1": 1.0, "t2": 0.0, "t3": None})
+    assert {t: r.solved for t, r in read_job(job).items()} == {
+        "damascus/t1": True,
+        "damascus/t2": False,
+    }
+
+
+def test_a_clear_lift_is_promoted(tmp_path: Path) -> None:
+    ids = _ids(40)
+    off = _job(tmp_path, "off", dict.fromkeys(ids, 0.0))
+    on = _job(tmp_path, "on", {t: float(i < 20) for i, t in enumerate(ids)})
+    report = compare(read_job(off), read_job(on))
+    assert report.pairs == 40
+    assert report.lift == 0.5
+    assert report.low > 0
+    assert report.promote
+
+
+def test_no_change_is_not_promoted(tmp_path: Path) -> None:
+    same = {t: float(i % 2) for i, t in enumerate(_ids(40))}
+    report = compare(read_job(_job(tmp_path, "off", same)), read_job(_job(tmp_path, "on", same)))
+    assert report.lift == 0
+    assert report.low <= 0 <= report.high
+    assert not report.promote
+
+
+def test_only_tasks_scored_in_both_arms_are_paired(tmp_path: Path) -> None:
+    off = _job(tmp_path, "off", {"t1": 0.0, "t2": 0.0, "t3": None})
+    on = _job(tmp_path, "on", {"t1": 1.0, "t3": 1.0, "t4": 1.0})
+    assert compare(read_job(off), read_job(on)).pairs == 1
+
+
+def test_a_dearer_arm_is_not_promoted_even_with_a_lift(tmp_path: Path) -> None:
+    ids = _ids(40)
+    off = _job(tmp_path, "off", {t: float(i < 5) for i, t in enumerate(ids)}, cost=0.1)
+    on = _job(tmp_path, "on", {t: float(i < 25) for i, t in enumerate(ids)}, cost=1.0)
+    report = compare(read_job(off), read_job(on))
+    assert report.low > 0
+    assert not report.promote
+
+
+def test_the_same_inputs_give_the_same_interval(tmp_path: Path) -> None:
+    ids = _ids(30)
+    off = read_job(_job(tmp_path, "off", {t: float(i % 3 == 0) for i, t in enumerate(ids)}))
+    on = read_job(_job(tmp_path, "on", {t: float(i % 2 == 0) for i, t in enumerate(ids)}))
+    assert compare(off, on) == compare(off, on)
+
+
+def test_no_pairs_is_not_promoted(tmp_path: Path) -> None:
+    report = compare(read_job(_job(tmp_path, "off", {})), read_job(_job(tmp_path, "on", {})))
+    assert report.pairs == 0
+    assert not report.promote
