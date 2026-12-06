@@ -11,10 +11,23 @@ from uuid import UUID
 
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.common import WorkflowIDReusePolicy
+from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import CancelledError, WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
+from damascus import settings
 from damascus.contracts import WorkPackage
+
+
+async def connect() -> Client:
+    """A client for the Temporal server in the settings; every process that starts, signals or
+    runs ticket workflows gets its client here, so the address is set in one place."""
+    values = settings.get()
+    return await Client.connect(
+        values.temporal_address,
+        namespace=values.temporal_namespace,
+        data_converter=pydantic_data_converter,
+    )
 
 
 def workflow_id_for(ticket_id: UUID, spec_revision: int) -> str:

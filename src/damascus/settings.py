@@ -73,6 +73,21 @@ class Settings(BaseSettings):
         default=2, ge=0
     )  # attempts sent back and tried again before the ticket goes back to the human
 
+    # The Temporal server the orchestrator's worker and the ticket starts talk to.
+    temporal_address: str = "localhost:7233"
+    temporal_namespace: str = "default"
+
+    # The long-running service. The repository is `owner/name`; reconcile has nothing to read
+    # until it is set. Secrets (the App key, the webhook secret) are never settings, since every
+    # setting is handed to every box.
+    github_repo: str = ""
+    reconcile_seconds: int = Field(default=300, gt=0)  # between polls of GitHub for outcomes
+    flush_seconds: int = Field(default=15, gt=0)  # between sends of the queued thread posts
+    webhook_enabled: bool = False
+    webhook_host: str = "127.0.0.1"  # GitHub cannot reach this from outside without a tunnel
+    webhook_port: int = Field(default=8787, ge=0, le=65535)
+    webhook_max_bytes: int = Field(default=1_000_000, gt=0)  # a larger delivery is refused unread
+
     # The orchestrator's waits.
     box_grace_seconds: int = Field(
         default=300, ge=0

@@ -51,3 +51,7 @@ mlflow:
 # Run the tool-call spike in a box (needs `just up`; its traces load if `just mlflow` is running)
 trace model runs="1":
     DAMASCUS_MODEL="{{model}}" spikes/box.sh damascus-spike-box python /spike/agent_spike.py "{{model}}" "{{runs}}"
+
+# Run the orchestrator: the Temporal worker, the GitHub poll and the thread-post sender (needs a Temporal server on DAMASCUS_TEMPORAL_ADDRESS)
+serve:
+    uv run python -m damascus.service
