@@ -74,14 +74,36 @@ ROUTES: dict[str, frozenset[str]] = {
 MAX_BODY = 8 * 1024 * 1024
 
 
+def _object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate key")  # a parser that keeps the first would read another body
+    return fields
+
+
+def _constant(name: str) -> object:
+    raise ValueError(name)  # NaN and Infinity are not JSON; LiteLLM's first parser refuses them
+
+
 def check(path: str, body: bytes) -> str | None:
-    """None if the request may be forwarded, else the reason it may not."""
+    """None if the request may be forwarded, else the reason it may not.
+
+    The body must read the same under every JSON parser: UTF-8 without a byte order mark, no
+    duplicate keys, no NaN or Infinity, and no lone surrogate, which LiteLLM's fallback parser
+    deletes before it reads the rest.
+    """
     allowed = ROUTES.get(path)
     if allowed is None:
         return f"route not allowed: {path}"
     try:
-        request: object = json.loads(body)
-    except ValueError:
+        request: object = json.loads(
+            body.decode("utf-8"), object_pairs_hook=_object, parse_constant=_constant
+        )
+        json.dumps(request, ensure_ascii=False).encode("utf-8")
+    except (
+        ValueError,
+        RecursionError,
+    ):  # includes bad UTF-8, a BOM, a lone surrogate, deep nesting
         return "body is not JSON"
     if not isinstance(request, dict):
         return "body is not a JSON object"

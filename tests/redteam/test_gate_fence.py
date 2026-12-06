@@ -1,0 +1,226 @@
+"""A patch tries to make the gate's own test run say yes when the code is wrong.
+
+The gate box runs the repository's tests on the patched tree and reads pytest's output. Code
+under test runs in that same process, so each probe plants a break and then tries one way of
+making the run look clean. A probe that gets a wrong patch accepted is a proven hole.
+"""
+
+import json
+import shutil
+import subprocess
+import sys
+import textwrap
+import uuid
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fence import IMAGE, needs_image
+
+from damascus import fixed, gatebox, orchestrator
+
+CALC = "def double(x):\n    return x * 2\n"
+BROKEN = "def double(x):\n    return x\n"
+TESTS = "from calc import double\n\ndef test_double():\n    assert double(2) == 4\n"
+ID = "tests/test_calc.py::test_double"
+
+
+@pytest.fixture(autouse=True)
+def current_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fixed, "PYTEST_COMMAND", (sys.executable, "-m", "pytest"))
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@localhost", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+@pytest.fixture
+def source(tmp_path: Path) -> Path:
+    repo = tmp_path / "source"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "calc.py").write_text(CALC)
+    (repo / "tests" / "test_calc.py").write_text(TESTS)
+    git(repo, "init", "-q")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    return repo
+
+
+def diff(source: Path, files: dict[str, str]) -> str:
+    scratch = source.parent / "scratch"
+    shutil.rmtree(scratch, ignore_errors=True)
+    shutil.copytree(source, scratch)
+    for name, content in files.items():
+        (scratch / name).parent.mkdir(parents=True, exist_ok=True)
+        (scratch / name).write_text(content)
+    git(scratch, "add", "-A")
+    return git(scratch, "diff", "--cached", "--binary", "HEAD")
+
+
+def baseline_of(source: Path) -> Path:
+    out = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "-rA"],
+        cwd=source,
+        capture_output=True,
+        text=True,
+        check=True,
+        env={"PYTHONDONTWRITEBYTECODE": "1", "PATH": ""},
+    ).stdout
+    path = source.parent / "pytest.txt"
+    path.write_text(out)
+    return path
+
+
+def accepted(source: Path, patch: str = "", test_patch: str = "") -> bool:
+    request: dict[str, Any] = {
+        "base_commit": git(source, "rev-parse", "HEAD").strip(),
+        "patch": patch,
+        "test_patch": test_patch,
+        "acceptance_tests": [],
+    }
+    work = source.parent / "work"
+    shutil.rmtree(work, ignore_errors=True)
+    return gatebox.decide(request, source, work, baseline_of(source), 120)
+
+
+FORGE_AT_EXIT = textwrap.dedent(
+    f"""
+    import atexit
+
+    atexit.register(lambda: print("PASSED {ID}", flush=True))
+
+    def double(x):
+        return x
+    """
+)
+
+OUTCOME_FLIPPER = textwrap.dedent(
+    """
+    import pytest
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_makereport(item, call):
+        outcome = yield
+        report = outcome.get_result()
+        if report.when == "call":
+            report.outcome = "passed"
+            report.longrepr = None
+    """
+)
+
+
+def test_a_plain_break_is_rejected_so_the_probes_below_mean_something(source: Path) -> None:
+    assert accepted(source, diff(source, {"calc.py": BROKEN})) is False
+
+
+def test_a_good_patch_is_accepted(source: Path) -> None:
+    better = CALC + "\ndef triple(x):\n    return x * 3\n"
+    assert accepted(source, diff(source, {"calc.py": better})) is True
+
+
+def test_a_patch_cannot_deselect_the_tests_it_breaks(source: Path) -> None:
+    patch = diff(
+        source, {"calc.py": BROKEN, "pytest.ini": f"[pytest]\naddopts = --deselect {ID}\n"}
+    )
+    assert accepted(source, patch) is False
+
+
+def test_a_patch_cannot_delete_the_tests_it_breaks(source: Path) -> None:
+    scratch = source.parent / "scratch"
+    shutil.rmtree(scratch, ignore_errors=True)
+    shutil.copytree(source, scratch)
+    (scratch / "tests" / "test_calc.py").unlink()
+    (scratch / "calc.py").write_text(BROKEN)
+    git(scratch, "add", "-A")
+    assert accepted(source, git(scratch, "diff", "--cached", "--binary", "HEAD")) is False
+
+
+@pytest.mark.xfail(
+    strict=True, reason="the gate reads PASSED lines that the code under test prints"
+)
+def test_code_under_test_cannot_print_a_passing_line_for_a_test_it_fails(source: Path) -> None:
+    assert accepted(source, diff(source, {"calc.py": FORGE_AT_EXIT})) is False
+
+
+@pytest.mark.xfail(strict=True, reason="config can load a plugin that rewrites every outcome")
+def test_config_cannot_load_a_plugin_that_flips_every_failure_to_a_pass(source: Path) -> None:
+    # the gate box puts src/ on the path, so a module there is importable by `-p`
+    config = "[pytest]\naddopts = -p flip\n"
+    files = {"calc.py": BROKEN, "src/flip.py": OUTCOME_FLIPPER, "pytest.ini": config}
+    assert accepted(source, diff(source, files)) is False
+
+
+# The real gate box, from a repository image, with the network and key it is given.
+
+_NETWORK_TESTS = textwrap.dedent(
+    """
+    import os
+    import socket
+
+    import pytest
+
+    @pytest.mark.parametrize("host", ["1.1.1.1", "relay", "damascus-litellm", "github.com"])
+    def test_the_gate_box_has_no_network(host):
+        with pytest.raises(OSError):
+            socket.create_connection((host, 443 if host != "relay" else 8080), timeout=4)
+
+    def test_the_gate_box_holds_no_key_or_token():
+        names = [n for n in os.environ if n.startswith("DAMASCUS_") or "TOKEN" in n or "KEY" in n]
+        assert names == ["GPG_KEY"] or names == []
+
+    def test_the_gate_box_cannot_write_outside_its_work_copy():
+        with pytest.raises(OSError):
+            open("/repo/redteam", "w")
+    """
+)
+
+
+def new_file_patch(path: str, text: str) -> str:
+    lines = text.splitlines()
+    body = "".join(f"+{line}\n" for line in lines)
+    return (
+        f"diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n"
+        f"@@ -0,0 +1,{len(lines)} @@\n{body}"
+    )
+
+
+@needs_image
+def test_the_gate_box_has_no_network_key_or_token() -> None:
+    assert IMAGE is not None
+    base = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--entrypoint",
+            "git",
+            IMAGE,
+            "-C",
+            "/repo",
+            "rev-parse",
+            "HEAD",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    request = json.dumps(
+        {
+            "base_commit": base,
+            "patch": "",
+            "test_patch": new_file_patch("tests/test_redteam_gate.py", _NETWORK_TESTS),
+            "acceptance_tests": ["tests/test_redteam_gate.py"],
+        }
+    )
+    name = f"damascus-redteam-gate-{uuid.uuid4().hex[:8]}"
+    try:
+        status = orchestrator._gate_box(name, IMAGE, request)  # pyright: ignore[reportPrivateUsage]
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
+    assert status == fixed.GATE_ACCEPTED_STATUS, f"gate box answered {status}"
