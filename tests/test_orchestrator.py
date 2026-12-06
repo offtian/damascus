@@ -11,9 +11,10 @@ import pytest
 from temporalio import activity
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
-from temporalio.testing import WorkflowEnvironment
+from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Worker
 
+from damascus import boxes, orchestrator
 from damascus.contracts import (
     BoxResult,
     BoxStatus,
@@ -28,8 +29,12 @@ from damascus.orchestrator import (
     TASK_QUEUE,
     TicketOutcome,
     TicketWorkflow,
+    box_result,
     check_protected_paths,
     workflow_id,
+)
+from damascus.orchestrator import (
+    run_dev_box as run_dev_box_activity,
 )
 
 
@@ -243,3 +248,84 @@ def test_check_protected_paths(patch: str, protected: bool) -> None:
         tokens_used=0,
     )
     assert asyncio.run(check_protected_paths(result)) is protected
+
+
+def box_log(result: BoxResult, *extra: str) -> str:
+    return "\n".join(["OTLP {}", *extra, "RESULT " + result.model_dump_json()])
+
+
+def done_result(pkg: WorkPackage, **update: Any) -> BoxResult:
+    return BoxResult(
+        ticket_id=pkg.ticket.ticket_id,
+        spec_revision=pkg.ticket.spec_revision,
+        status=BoxStatus.COMPLETED,
+        patch="",
+        test_patch="",
+        tests=TestReport(passed=1, failed=0, errors=0),
+        turns_used=1,
+        tokens_used=1,
+    ).model_copy(update=update)
+
+
+def test_the_last_result_line_counts() -> None:
+    pkg = package()
+    forged = done_result(pkg, status=BoxStatus.ERROR)
+    real = done_result(pkg)
+    assert box_result("RESULT " + forged.model_dump_json() + "\n" + box_log(real)) == real
+    with pytest.raises(ValueError, match="no result"):
+        box_result("OTLP {}\nsome output")
+
+
+class FakeDocker:
+    """Stands in for boxes and the docker CLI; records what the activity asked for."""
+
+    def __init__(self, log: str, busy: int = 0) -> None:
+        self.log, self.busy = log, busy
+        self.started: list[tuple[str, str, list[str], list[str]]] = []
+        self.stopped: list[str] = []
+
+    def start(self, name: str, image: str, argv: list[str], models: list[str], **_: Any) -> str:
+        if self.busy:
+            self.busy -= 1
+            raise boxes.NoFreeSlot("busy")
+        self.started.append((name, image, argv, models))
+        return "id"
+
+    def docker(self, *args: str, timeout: float) -> str:
+        return self.log if args[0] == "logs" else ""
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(boxes, "start", self.start)
+        monkeypatch.setattr(boxes, "stop", self.stopped.append)
+        monkeypatch.setattr(orchestrator, "_docker", self.docker)
+        monkeypatch.setattr(orchestrator, "SLOT_WAIT", 0)
+
+
+def run_activity(pkg: WorkPackage) -> BoxResult:
+    return asyncio.run(ActivityEnvironment().run(run_dev_box_activity, pkg, "image:1"))
+
+
+def test_the_dev_box_runs_the_worker_and_is_always_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    pkg = package()
+    fake = FakeDocker(box_log(done_result(pkg)), busy=2)
+    fake.install(monkeypatch)
+    assert run_activity(pkg).status is BoxStatus.COMPLETED
+    ((name, image, argv, models),) = fake.started
+    assert (image, models) == ("image:1", [orchestrator.DEV_MODEL])
+    assert argv[:4] == list(orchestrator.WORKER) and argv[-1] == pkg.model_dump_json()
+    assert name.endswith("-r1-a1") and fake.stopped == [name]
+
+
+def test_a_box_without_a_result_is_removed_and_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeDocker("OTLP {}")
+    fake.install(monkeypatch)
+    with pytest.raises(ValueError, match="no result"):
+        run_activity(package())
+    assert len(fake.stopped) == 1
+
+
+def test_another_tickets_result_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    pkg = package()
+    FakeDocker(box_log(done_result(pkg, ticket_id=uuid4()))).install(monkeypatch)
+    with pytest.raises(ValueError, match="another ticket"):
+        run_activity(pkg)

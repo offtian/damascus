@@ -131,7 +131,7 @@ def run_worker(
     source: Path, package: WorkPackage, model: Model, seconds: float | None = None
 ) -> tuple[BoxResult, str]:
     repo = source.parent / "work"
-    return asyncio.run(worker.work(package, model, source=source, repo=repo, seconds=seconds))
+    return asyncio.run(worker.run_loop(package, model, source=source, repo=repo, seconds=seconds))
 
 
 def test_a_fix_is_reported_as_a_patch_the_orchestrator_can_read(source: Path) -> None:
@@ -190,11 +190,11 @@ def test_a_change_outside_the_scope_made_any_other_way_is_an_error_without_a_pat
     repo = source.parent / "work"
 
     async def scenario() -> BoxResult:
-        await worker.prepare(package, source, repo)
+        await worker.copy_checkout(package, source, repo)
         (repo / "calc.py").write_text(FIXED)
         (repo / "sneaked.py").write_text("x = 1\n")  # for example, written by code a test ran
-        metered = worker.Metered(Scripted([]), 1000)
-        return await worker.finish(package, repo, BoxStatus.COMPLETED, metered, 60)
+        counting = worker.CountingModel(Scripted([]), 1000)
+        return await worker.build_result(package, repo, BoxStatus.COMPLETED, counting, 60)
 
     result = asyncio.run(scenario())
     assert (result.status, result.patch, result.test_patch) == (BoxStatus.ERROR, "", "")
@@ -205,12 +205,12 @@ def test_the_diff_is_against_the_ticket_commit_not_a_tag(source: Path) -> None:
     repo = source.parent / "work"
 
     async def scenario() -> BoxResult:
-        await worker.prepare(package, source, repo)
+        await worker.copy_checkout(package, source, repo)
         (repo / "calc.py").write_text(FIXED)
         git(repo, "commit", "-qam", "agent commit")
         git(repo, "tag", "-f", "base")  # moved to hide the change from a diff against the tag
-        metered = worker.Metered(Scripted([]), 1000)
-        return await worker.finish(package, repo, BoxStatus.COMPLETED, metered, 60)
+        counting = worker.CountingModel(Scripted([]), 1000)
+        return await worker.build_result(package, repo, BoxStatus.COMPLETED, counting, 60)
 
     assert "+    return xs[mid]" in asyncio.run(scenario()).patch
 

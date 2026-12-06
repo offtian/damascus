@@ -8,6 +8,7 @@ except gate() is an activity, so a finished one is not run again after an orches
 import asyncio
 import os
 import posixpath
+import subprocess
 import tempfile
 from datetime import timedelta
 from enum import StrEnum
@@ -17,6 +18,7 @@ from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
+    from damascus import boxes, images
     from damascus.contracts import MAX_BOX_MINUTES, BoxResult, BoxStatus, Ticket, WorkPackage
     from damascus.gate import Decision, TestOutcome, Verdict, gate
 
@@ -91,14 +93,62 @@ class TicketOutcome(StrEnum):
 # and PR branch on activity.info().workflow_id, which is unique per ticket revision.
 
 
+DEV_MODEL = "qwen3.6:latest"  # the approved local model
+WORKER = ("/opt/agent/bin/python", "-P", "-m", "damascus.worker")
+BOX_GRACE = 300  # seconds the box outlives the worker's own deadline
+SLOT_WAIT = 30  # seconds between asks for a free local-model slot
+
+
+def _docker(*args: str, timeout: float) -> str:
+    done = subprocess.run(
+        ["docker", *args], capture_output=True, text=True, check=False, timeout=timeout
+    )
+    return done.stdout + done.stderr
+
+
+def box_result(log: str) -> BoxResult:
+    """The BoxResult on the last RESULT line of a box's log; code the agent ran may print others."""
+    lines = [line for line in log.splitlines() if line.startswith("RESULT ")]
+    if not lines:
+        raise ValueError("the box printed no result")
+    return BoxResult.model_validate_json(lines[-1].removeprefix("RESULT "))
+
+
 @activity.defn
 async def build_image(ticket: Ticket) -> str:
-    raise NotImplementedError
+    """The image for the ticket's repository at its base commit; reused if it exists."""
+    token = os.environ.get("GITHUB_TOKEN")
+    return await asyncio.to_thread(images.build, ticket.repo, ticket.base_commit, token)
 
 
 @activity.defn
 async def run_dev_box(package: WorkPackage, image: str) -> BoxResult:
-    raise NotImplementedError
+    """Run the dev worker in a box and return the result it printed.
+
+    The box and its relay key are removed whether or not a result came back. A box that
+    printed no result raises, so the workflow's retry policy runs it again.
+    """
+    ticket = package.ticket
+    name = f"dev-{ticket.ticket_id}-r{ticket.spec_revision}-a{activity.info().attempt}"
+    seconds = min(package.budget.max_minutes * 60 + BOX_GRACE, MAX_BOX_MINUTES * 60)
+    argv = [*WORKER, DEV_MODEL, package.model_dump_json()]
+    try:
+        while True:
+            try:
+                await asyncio.to_thread(
+                    boxes.start, name, image, argv, [DEV_MODEL], seconds=seconds
+                )
+                break
+            except boxes.NoFreeSlot:
+                await asyncio.sleep(SLOT_WAIT)
+        await asyncio.to_thread(_docker, "wait", name, timeout=seconds + 60)
+        log = await asyncio.to_thread(_docker, "logs", name, timeout=60)
+    finally:
+        await asyncio.to_thread(boxes.stop, name)
+    result = box_result(log)
+    if (result.ticket_id, result.spec_revision) != (ticket.ticket_id, ticket.spec_revision):
+        raise ValueError("the box returned the result of another ticket")
+    return result
 
 
 @activity.defn
