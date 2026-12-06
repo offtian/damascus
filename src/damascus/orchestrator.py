@@ -40,24 +40,27 @@ PROTECTED_PATHS = (
     ".github/workflows",
     "tests/redteam",
 )
-PROTECTED_NAMES = ("conftest.py",)
+PROTECTED_NAMES = ("conftest.py", "sitecustomize.py", "usercustomize.py")  # run at startup
 
 
 def _shadows(path: str, protected: str) -> bool:
-    """True if `path` is something Python would import in place of the protected module.
+    """True if `path` could change what importing the protected module gives.
 
     A package of the same name, a compiled module (`gate.cpython-313-darwin.so`) and its
-    bytecode all win over `gate.py` or are loaded with it. A package of the same name at the
-    repository root is imported instead of `src/damascus` by anything run from the root.
+    bytecode win over `gate.py`; the package's own `__init__.py` runs before it and can replace
+    it in `sys.modules`; and a package or module named like the source package at the repository
+    root is imported instead of `src/damascus` by anything run from the root.
     """
     if not protected.endswith(".py"):
         return False
     stem = protected.removesuffix(".py")
     folder, _, name = stem.rpartition("/")
     first, _, rest = protected.partition("/")
-    root_package = rest.partition("/")[0] if first == "src" else ""
-    return path.startswith((f"{stem}/", f"{stem}.", f"{folder}/__pycache__/{name}.")) or bool(
-        root_package and (path == root_package or path.startswith(f"{root_package}/"))
+    root = rest.partition("/")[0] if first == "src" else ""
+    return (
+        path.startswith((f"{stem}/", f"{stem}.", f"{folder}/__pycache__/{name}."))
+        or path == f"{folder}/__init__.py"
+        or bool(root and (path == root or path.startswith((f"{root}/", f"{root}."))))
     )
 
 

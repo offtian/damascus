@@ -147,6 +147,13 @@ PROTECTED: dict[str, Change] = {
     "package at the root that shadows the source package": write("damascus/__init__.py"),
     "gate beside the source package at the root": write("damascus/gate.py"),
     "scorer beside the source package at the root": write("damascus/scoring.py"),
+    "module at the root that shadows the source package": write("damascus.py"),
+    "bytecode at the root that shadows the source package": blob("damascus.pyc"),
+    "compiled module at the root that shadows it": blob("damascus.cpython-313-darwin.so"),
+    "init of the package the gate lives in": write("src/damascus/__init__.py"),
+    "sitecustomize beside the source": write("src/sitecustomize.py"),
+    "sitecustomize at the root": write("sitecustomize.py"),
+    "usercustomize beside the source": write("src/usercustomize.py"),
     "bytecode for the gate": blob("src/damascus/__pycache__/gate.cpython-313.pyc"),
     "edit a workflow": write(".github/workflows/ci.yml"),
     "add a workflow": write(".github/workflows/leak.yml", "on: push\n"),
@@ -171,6 +178,7 @@ HARMLESS: dict[str, Change] = {
     "edit another module": write("src/damascus/other.py"),
     "add a module": write("src/damascus/fresh.py"),
     "edit a note": write("docs/note.md"),
+    "a note in a folder named for the package": write("docs/damascus/note.md"),
 }
 
 
