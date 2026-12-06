@@ -6,7 +6,7 @@ Give Damascus a memory that learns from its own runs, adapted from the meta-know
 
 ## Confirmed decisions
 
-- **Capture via the Agents SDK tracing hook** (custom `TracingProcessor`, sensitive data off by default), not by patching agent code. The wrapped dev agent emits no Agents SDK spans (T25); its capture comes from its trajectory file and is open until step 2.1.
+- **Capture via the Agents SDK tracing hook** (custom `TracingProcessor`, sensitive data off by default), not by patching agent code.
 - **A second, unscanned view exists for debugging** (decision T13): OpenInference spans go to a local MLflow server. Memory never reads from it. The event writer is added after OpenInference's instrumentor, which replaces the SDK's own processor.
 - **Only trusted-provenance learnings enter the offline dev box**, as part of the `WorkPackage` from Plan 1. Reason: the box has no other inputs, so memory is its only injection path.
 - **Learnings are grouped into memory releases with rollback**; nothing goes live outside a release. Reason: outcome gate in Plan 4.
