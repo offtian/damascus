@@ -89,7 +89,7 @@ class NoUsage(Exception):
     """The model reported no token usage, so the budget cannot be counted."""
 
 
-class Metered(Model):
+class CountingModel(Model):
     """Count turns and tokens for the model it wraps, and refuse a turn once tokens run out."""
 
     def __init__(self, inner: Model, max_tokens: int) -> None:
@@ -288,7 +288,7 @@ def prompt_of(package: WorkPackage) -> str:
     return "\n\n".join(parts)
 
 
-async def prepare(package: WorkPackage, source: Path, repo: Path) -> None:
+async def copy_checkout(package: WorkPackage, source: Path, repo: Path) -> None:
     """Copy the checkout to a writable place, after checking it is the commit the ticket names."""
     shutil.copytree(source, repo, symlinks=True)
     head = (await git(repo, "rev-parse", "HEAD")).strip()
@@ -311,8 +311,12 @@ async def count_tests(package: WorkPackage, repo: Path, timeout: float) -> TestR
     return TestReport(passed=counts["PASSED"], failed=counts["FAILED"], errors=counts["ERROR"])
 
 
-async def finish(
-    package: WorkPackage, repo: Path, status: BoxStatus, metered: Metered, test_seconds: float
+async def build_result(
+    package: WorkPackage,
+    repo: Path,
+    status: BoxStatus,
+    counting: CountingModel,
+    test_seconds: float,
 ) -> BoxResult:
     """The result, from the repository as it now stands."""
     ticket = package.ticket
@@ -336,12 +340,12 @@ async def finish(
         patch=patch,
         test_patch=test_patch,
         tests=report,
-        turns_used=metered.turns,
-        tokens_used=metered.tokens,
+        turns_used=counting.turns,
+        tokens_used=counting.tokens,
     )
 
 
-async def work(
+async def run_loop(
     package: WorkPackage,
     model: Model,
     *,
@@ -353,15 +357,15 @@ async def work(
     budget = package.budget
     total = seconds if seconds is not None else budget.max_minutes * 60
     loop_seconds = max(total - RESERVE_SECONDS, total / 2)
-    metered = Metered(model, budget.max_tokens)
+    counting = CountingModel(model, budget.max_tokens)
     status, failure = BoxStatus.COMPLETED, ""
     try:
-        await prepare(package, source, repo)
+        await copy_checkout(package, source, repo)
         agent = Agent(
             name="dev",
             instructions=INSTRUCTIONS,
             tools=list(make_tools(repo, package)),
-            model=metered,
+            model=counting,
             model_settings=ModelSettings(max_tokens=MAX_OUTPUT, temperature=TEMPERATURE),
         )
         async with asyncio.timeout(loop_seconds):
@@ -378,7 +382,7 @@ async def work(
     except Exception as exc:
         status, failure = BoxStatus.ERROR, type(exc).__name__
     try:
-        return await finish(package, repo, status, metered, total - loop_seconds), failure
+        return await build_result(package, repo, status, counting, total - loop_seconds), failure
     except Exception as exc:
         ticket = package.ticket
         empty = BoxResult(
@@ -388,8 +392,8 @@ async def work(
             patch="",
             test_patch="",
             tests=TestReport(passed=0, failed=0, errors=0),
-            turns_used=metered.turns,
-            tokens_used=metered.tokens,
+            turns_used=counting.turns,
+            tokens_used=counting.tokens,
         )
         return empty, failure or type(exc).__name__
 
@@ -401,7 +405,7 @@ async def main(argv: Sequence[str]) -> None:
     client = AsyncOpenAI(base_url=RELAY, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600)
     model = OpenAIResponsesModel(model=model_name, openai_client=client)
     with tracing.traced_run(tracer, "dev-worker", prompt_of(package)) as span:
-        result, failure = await work(package, model)
+        result, failure = await run_loop(package, model)
         tags = {"model": model_name, "status": result.status, "failure": failure or "none"}
         tracing.record_outcome(span, result.status, tags)
     print("RESULT " + result.model_dump_json(), flush=True)
