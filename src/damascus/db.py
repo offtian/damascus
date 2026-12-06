@@ -20,7 +20,13 @@ def connect() -> psycopg.Connection[tuple[object, ...]]:
 
 
 def migrate(conn: psycopg.Connection[tuple[object, ...]], folder: Path = MIGRATIONS) -> list[str]:
-    """Apply the migrations not yet recorded; the names applied, in order."""
+    """Apply the migrations not yet recorded; the names applied, in order.
+
+    The connection must have no transaction open: inside one, nothing here would commit, and the
+    caller would think the schema was in place.
+    """
+    if conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+        raise RuntimeError("migrate needs a connection with no transaction open")
     # Every statement is inside a transaction block that commits, so the caller gets the
     # connection back with nothing open and can use `conn.transaction()` as a real transaction.
     with conn.transaction():

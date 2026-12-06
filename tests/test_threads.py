@@ -273,3 +273,15 @@ def test_the_event_log_cannot_be_emptied(postgres_url: str) -> None:
         apply(ThreadStore(conn), fresh_ts(), E.THREAD_OPENED)
         with pytest.raises(psycopg.errors.RaiseException):
             conn.execute("truncate thread_events")
+
+
+def test_a_thread_row_cannot_be_deleted_or_emptied(postgres_url: str) -> None:
+    ts = fresh_ts()
+    with psycopg.connect(postgres_url) as conn:
+        apply(ThreadStore(conn), ts, E.THREAD_OPENED, E.SPEC_DRAFTED)
+        with pytest.raises(psycopg.errors.RaiseException):
+            conn.execute("delete from threads where thread_ts = %s", (ts,))
+    with psycopg.connect(postgres_url) as conn, pytest.raises(psycopg.errors.RaiseException):
+        conn.execute("truncate threads")
+    with psycopg.connect(postgres_url) as conn:
+        assert ThreadStore(conn).state(CHANNEL, ts) is S.AWAITING_APPROVAL
