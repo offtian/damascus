@@ -1,7 +1,11 @@
 """The memory schema holds the trust rule itself: what the database accepts, not what code asks."""
 
 import hashlib
+import shutil
+import time
 from collections.abc import Generator, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import psycopg
@@ -21,12 +25,19 @@ WORKER = "memory_extractor"  # the extractor and the guards
 ORCHESTRATOR = "memory_orchestrator"
 RECALL = "memory_recall"
 
+OLD = {"status": "active"}  # before the migration that defaults it, a row says its status
 CONFIRMED_BY_HUMAN = {"provenance": "HUMAN", "confirmed_by": "ollie", "confirmed_body_hash": HASH}
 
 
 @pytest.fixture(scope="module")
-def conn() -> Generator[Conn]:
-    with cluster() as url, psycopg.connect(url, autocommit=True) as connection:
+def url() -> Generator[str]:
+    with cluster() as cluster_url:
+        yield cluster_url
+
+
+@pytest.fixture(scope="module")
+def conn(url: str) -> Generator[Conn]:
+    with psycopg.connect(url, autocommit=True) as connection:
         db.migrate(connection)
         yield connection
 
@@ -276,3 +287,116 @@ def test_the_append_only_tables_cannot_be_emptied(conn: Conn) -> None:
         conn.execute("truncate learning_transitions")
     with pytest.raises(psycopg.Error, match="append-only"):
         conn.execute("truncate injections")
+
+
+def test_a_worker_cannot_hide_a_learning_behind_a_temporary_table_of_the_same_name(
+    conn: Conn,
+) -> None:
+    conn.execute(f"set role {ORCHESTRATOR}")
+    human = insert_learning(conn, CONFIRMED_BY_HUMAN)
+    move(conn, human, "active")
+    conn.execute(f"set role {WORKER}")
+    conn.execute("create temp table learnings (id uuid, provenance text)")
+    conn.execute("insert into learnings values (%s, 'UNTRUSTED')", (human,))
+    with pytest.raises(psycopg.Error, match="only the orchestrator"):
+        move(conn, human, "archived")
+    conn.execute("drop table pg_temp.learnings")
+    conn.execute("reset role")
+    assert status_of(conn, human) == ("active",)
+
+
+def test_a_transition_records_the_role_that_made_it_whatever_it_claims(conn: Conn) -> None:
+    conn.execute(f"set role {WORKER}")
+    learning_id = insert_learning(conn)
+    conn.execute(
+        "insert into learning_transitions (learning_id, to_status, actor, db_role)"
+        " values (%s, 'rejected', 'orchestrator', %s)",
+        (learning_id, ORCHESTRATOR),
+    )
+    conn.execute("reset role")
+    row = conn.execute(
+        "select db_role from learning_transitions where learning_id = %s", (learning_id,)
+    )
+    assert row.fetchone() == (WORKER,)
+
+
+def test_a_worker_cannot_slip_a_transition_in_while_the_orchestrator_raises_the_learning(
+    url: str, conn: Conn
+) -> None:
+    conn.execute(f"set role {WORKER}")
+    learning_id = insert_learning(conn)
+    conn.execute("reset role")
+    with psycopg.connect(url) as raiser, psycopg.connect(url, autocommit=True) as worker:
+        raiser.execute(f"set role {ORCHESTRATOR}")
+        raiser.execute(
+            "update learnings set provenance = 'HUMAN', confirmed_by = 'ollie',"
+            " confirmed_body_hash = %s where id = %s",
+            (HASH, learning_id),
+        )
+
+        def worker_moves() -> str:
+            worker.execute(f"set role {WORKER}")
+            try:
+                move(worker, learning_id, "archived")
+            except psycopg.Error as error:
+                return str(error)
+            return "moved"
+
+        with ThreadPoolExecutor(1) as pool:
+            attempt = pool.submit(worker_moves)
+            time.sleep(1)  # the worker is waiting on the row the raiser holds
+            raiser.commit()
+            assert "only the orchestrator" in attempt.result(timeout=10)
+    assert status_of(conn, learning_id) == ("candidate",)
+
+
+def test_raising_a_learning_sends_it_back_to_candidate(conn: Conn) -> None:
+    conn.execute(f"set role {WORKER}")
+    learning_id = insert_learning(conn)
+    move(conn, learning_id, "active")  # a worker may activate its own, untrusted, learning
+    conn.execute(f"set role {ORCHESTRATOR}")
+    conn.execute(
+        "update learnings set provenance = 'HUMAN', confirmed_by = 'ollie',"
+        " confirmed_body_hash = %s where id = %s",
+        (HASH, learning_id),
+    )
+    assert status_of(conn, learning_id) == ("candidate",)
+    conn.execute(f"set role {RECALL}")
+    rows = conn.execute("select id from recallable_learnings where id = %s", (learning_id,))
+    assert rows.fetchall() == []
+
+
+def test_a_database_with_rows_from_the_looser_rules_upgrades(url: str, tmp_path: Path) -> None:
+    """Rows the new rules would refuse go back to UNTRUSTED instead of stopping the migration."""
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute("create database upgrade")
+    older = [path for path in sorted(db.MIGRATIONS.glob("*.sql")) if path.stem < "0006"]
+    for path in older:
+        shutil.copy(path, tmp_path)
+    with psycopg.connect(url.replace("/postgres?", "/upgrade?"), autocommit=True) as conn:
+        db.migrate(conn, tmp_path)
+        session = uuid4()
+        conn.execute(
+            "insert into session_outcomes (session_id, success) values (%s, true)", (session,)
+        )
+        # Before this migration a row said its own status, and a TRUSTED one needed no flags.
+        old = {"status": "active"}
+        trusted = insert_learning(
+            conn,
+            old
+            | {"provenance": "TRUSTED", "merged_outcome_id": session, "confirmed_body_hash": HASH},
+        )
+        unconfirmed = insert_learning(conn, old | CONFIRMED_BY_HUMAN | {"confirmed_by": ""})
+        blank = insert_learning(conn, old | {"body": " "})
+        kept = insert_learning(conn, old | CONFIRMED_BY_HUMAN)
+        assert db.migrate(conn)[0] == "0006_memory_trust"
+        rows = conn.execute(
+            "select id, provenance from learnings where id = any(%s)",
+            ([trusted, unconfirmed, blank, kept],),
+        )
+        assert dict(rows.fetchall()) == {
+            trusted: "UNTRUSTED",
+            unconfirmed: "UNTRUSTED",
+            blank: "UNTRUSTED",
+            kept: "HUMAN",
+        }
