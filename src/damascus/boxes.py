@@ -9,14 +9,21 @@ orchestrator restart, and delete their keys at the same moment rather than waiti
 
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Sequence
 
 from damascus.contracts import MAX_BOX_MINUTES
-from damascus.relay import mint_key, revoke_key
+from damascus.relay import mint_key, month_spend, revoke_key
 
 NETWORK = "damascus-box"  # internal: the relay is its only other member
 LABEL = "damascus.box.deadline"
+LOCAL_LABEL = "damascus.box.local"  # set on boxes whose models run on this Mac
+
+MAX_LOCAL_BOXES = 2  # one Ollama model plus more boxes than this exhausts the Mac's memory
+MONTHLY_BUDGET_USD = 50.0  # hosted spend ceiling
+HOSTED_MODELS = frozenset({"claude-sonnet-5-5"})
+_starting = threading.Lock()
 
 HARDENING = (
     "--user=box",
@@ -31,6 +38,24 @@ HARDENING = (
 )
 
 
+class BudgetExhausted(Exception):
+    """The month's hosted-model budget is spent."""
+
+
+class NoFreeSlot(Exception):
+    """Every local-model slot stayed busy for the whole wait."""
+
+
+def _running_local() -> int:
+    out = subprocess.run(
+        ["docker", "ps", "--filter", f"label={LOCAL_LABEL}", "--format", "{{.Names}}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return len(out.split())
+
+
 def start(
     name: str,
     image: str,
@@ -39,14 +64,49 @@ def start(
     *,
     budget_usd: float = 1.0,
     seconds: int = MAX_BOX_MINUTES * 60,
+    wait: float = 0,
 ) -> str:
-    """Start a box and return its container id. No host folder or Docker socket is mounted."""
+    """Start a box and return its container id. No host folder or Docker socket is mounted.
+
+    A box that uses a local model waits up to `wait` seconds for one of MAX_LOCAL_BOXES slots.
+    A box that uses a hosted model gets a key capped at what is left of the month's budget,
+    and is refused once nothing is left.
+    """
+    local = any(m not in HOSTED_MODELS for m in models)
+    if any(m in HOSTED_MODELS for m in models):
+        left = MONTHLY_BUDGET_USD - month_spend()
+        if left <= 0:
+            raise BudgetExhausted(f"${MONTHLY_BUDGET_USD:.2f} a month is spent")
+        # ponytail: the cap is per key, so boxes running together can overshoot by their
+        # number times `left`; reserve unspent key budgets if that ever matters
+        budget_usd = min(budget_usd, left)
+    give_up = time.monotonic() + wait
+    while True:
+        with _starting:  # count and run together, or two starts could both pass the count
+            if not local or _running_local() < MAX_LOCAL_BOXES:
+                return _run(name, image, argv, models, budget_usd, seconds, local)
+        remaining = give_up - time.monotonic()
+        if remaining <= 0:
+            raise NoFreeSlot(f"{MAX_LOCAL_BOXES} local-model boxes are already running")
+        time.sleep(min(5, remaining))
+
+
+def _run(
+    name: str,
+    image: str,
+    argv: Sequence[str],
+    models: Sequence[str],
+    budget_usd: float,
+    seconds: int,
+    local: bool,
+) -> str:
     deadline = int(time.time()) + seconds
     key = mint_key(seconds, budget_usd, models, alias=name)
     try:
         return subprocess.run(
             ["docker", "run", "-d", f"--name={name}", f"--network={NETWORK}", *HARDENING]
             + [f"--label={LABEL}={deadline}"]
+            + ([f"--label={LOCAL_LABEL}=1"] if local else [])
             + [f"--env=DAMASCUS_RELAY_KEY={key}"]
             + [image, *argv],
             capture_output=True,

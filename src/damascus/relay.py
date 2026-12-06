@@ -19,6 +19,7 @@ import os
 import urllib.error
 import urllib.request
 from collections.abc import Sequence
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, cast
 from urllib.parse import urlsplit
@@ -146,17 +147,18 @@ class Handler(BaseHTTPRequestHandler):
     do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = do_GET
 
 
-def _admin(path: str, body: dict[str, object], admin: str) -> dict[str, object]:
+def _admin(path: str, body: dict[str, object] | None, admin: str) -> Any:
+    """POST `body` to LiteLLM's admin port, or GET when `body` is None."""
     request = urllib.request.Request(
         f"{admin}{path}",
-        data=json.dumps(body).encode(),
+        data=None if body is None else json.dumps(body).encode(),
         headers={
             "Authorization": f"Bearer {os.environ['LITELLM_MASTER_KEY']}",
             "Content-Type": "application/json",
         },
     )
     with urllib.request.urlopen(request, timeout=30) as reply:
-        return cast(dict[str, object], json.load(reply))
+        return json.load(reply)
 
 
 def mint_key(
@@ -179,6 +181,17 @@ def mint_key(
     if alias:
         body["key_alias"] = alias
     return cast(str, _admin("/key/generate", body, admin)["key"])
+
+
+def month_spend(today: date | None = None, admin: str = "http://127.0.0.1:4000") -> float:
+    """Dollars the relay has billed since the first of this month, across all keys.
+
+    Read from LiteLLM's spend log, which outlives a deleted key.
+    """
+    today = today or date.today()
+    query = f"start_date={today.replace(day=1)}&end_date={today + timedelta(days=1)}"
+    days = _admin(f"/global/spend/logs?{query}", None, admin)
+    return float(sum(day["spend"] for day in days))
 
 
 def revoke_key(alias: str, admin: str = "http://127.0.0.1:4000") -> None:
