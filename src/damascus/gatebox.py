@@ -13,15 +13,18 @@ a patch that changes or deletes an existing file fails, so the agent cannot weak
 the protected tests always run as they were at the base. The patch is accepted only if every test
 the image's own run passed still passes, and every acceptance test named in the ticket passes.
 
-What the tests did comes from `gateplugin`, loaded into pytest, which writes each outcome to a
-file as pytest reports it; pytest's printed output is not read, since code under test can print
-anything. A patch that adds, changes or deletes a file pytest or Python reads on its own (a
-pytest config file, a conftest.py, sitecustomize.py) is not accepted, and the environment
-variables that load plugins are cleared. Which files a patch changed is read from the work copy
-before and after it is applied, since a patch can add an ignore file and the file it ignores.
-Code in the test process can still make the gate's plugin record a pass, by rewriting its
-results file or by replacing pytest's report factory, since the plugin runs in the same process
-as the code it watches.
+What the tests did comes from `gateplugin`, which writes each outcome to a file as pytest
+reports it; pytest's printed output is not read, since code under test can print anything. The
+plugin file is also the launcher: it is run by path under `python -I`, imports `pytest` before
+the checkout's `src/` goes on the path, and hands pytest the plugin as an object, so a module in
+the patch cannot take its name or pytest's, whatever `pythonpath` the repository sets. A patch
+that adds, changes or deletes a file pytest or Python reads on its own (a pytest config file, a
+conftest.py, sitecustomize.py) is not accepted, and the environment variables that load plugins
+are cleared. Which files a patch changed is read from the work copy before and after it is
+applied, since a patch can add an ignore file and the file it ignores. Code in the test
+process can still make the gate's plugin record a pass, by rewriting its results file, by
+replacing pytest's report factory, or by shadowing a module pytest imports after `src/` is on the
+path, since the plugin runs in the same process as the code it watches.
 
 Standard library and `fixed` only: its limits and exit statuses are constants, not settings, so
 nothing in the environment can change what it accepts.
@@ -147,21 +150,18 @@ def decide(
     if touches_startup_files(start, snapshot(work)):
         return False
     with tempfile.TemporaryDirectory(dir=work.parent) as scratch:
-        # the plugin's folder comes first on the path, so nothing in the checkout shadows it
-        shutil.copy(PLUGIN, Path(scratch) / "damascus_gate_plugin.py")
         results = Path(scratch) / "results.jsonl"
         results.touch()
         # pytest reads these from the environment, and a loaded plugin could change an outcome
         drop = {"PYTHONPATH", "PYTEST_ADDOPTS", "PYTEST_PLUGINS"}
         env = {key: value for key, value in os.environ.items() if key not in drop}
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        paths = [scratch, *([str(work / "src")] if (work / "src").is_dir() else [])]
-        env["PYTHONPATH"] = os.pathsep.join(paths)
+        src = work / "src"
         subprocess.run(
             [
-                *fixed.PYTEST_COMMAND,
-                *("-p", "no:cacheprovider", "-p", "damascus_gate_plugin", "-q"),
-                f"--gate-results={results}",
+                # the plugin file starts pytest, so no module in the checkout can take its place
+                fixed.PYTEST_PYTHON,
+                *("-B", "-I", str(PLUGIN), str(src) if src.is_dir() else ""),
+                *("-p", "no:cacheprovider", "-q", f"--gate-results={results}"),
             ],
             cwd=work,
             env=env,

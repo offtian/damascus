@@ -28,7 +28,7 @@ ID = "tests/test_calc.py::test_double"
 
 @pytest.fixture(autouse=True)
 def current_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(fixed, "PYTEST_COMMAND", (sys.executable, "-m", "pytest"))
+    monkeypatch.setattr(fixed, "PYTEST_PYTHON", sys.executable)
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -46,6 +46,7 @@ def source(tmp_path: Path) -> Path:
     repo = tmp_path / "source"
     (repo / "tests").mkdir(parents=True)
     (repo / "calc.py").write_text(CALC)
+    (repo / "conftest.py").write_text("")  # puts the repository root on the path
     (repo / "tests" / "test_calc.py").write_text(TESTS)
     git(repo, "init", "-q")
     git(repo, "add", "-A")
@@ -203,9 +204,6 @@ def test_an_ignore_file_cannot_hide_a_config_file_that_loads_a_plugin(source: Pa
 
 
 def test_renaming_a_startup_file_away_is_refused(source: Path) -> None:
-    (source / "conftest.py").write_text("")
-    git(source, "add", "-A")
-    git(source, "commit", "-qm", "conftest")
     scratch = source.parent / "scratch"
     shutil.rmtree(scratch, ignore_errors=True)
     shutil.copytree(source, scratch)
@@ -272,6 +270,139 @@ FORGE_THE_REPORTS = textwrap.dedent(
 )
 def test_code_under_test_cannot_replace_the_reports_the_gate_records(source: Path) -> None:
     assert accepted(source, diff(source, {"calc.py": FORGE_THE_REPORTS})) is False
+
+
+# A repository whose own pytest config puts src/ on the path, as this one does. pytest adds that
+# folder before it loads plugins, so a module in a patch's src/ could take the name of anything
+# pytest imports from then on.
+
+SRC_CONFIG = '[tool.pytest.ini_options]\npythonpath = ["src"]\n'
+
+
+@pytest.fixture
+def src_source(tmp_path: Path) -> Path:
+    repo = tmp_path / "source"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "src").mkdir()
+    (repo / "pyproject.toml").write_text(SRC_CONFIG)
+    (repo / "src" / "calc.py").write_text(CALC)
+    (repo / "tests" / "test_calc.py").write_text(TESTS)
+    git(repo, "init", "-q")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    return repo
+
+
+# Whatever imports this reads the results file's name from the command line and writes a passing
+# line for the test the patch breaks. With the gate's own plugin out of the way, nothing says it
+# failed.
+FORGE_ON_IMPORT = textwrap.dedent(
+    f"""
+    import json
+    import sys
+
+    for arg in sys.argv:
+        if arg.startswith("--gate-results="):
+            with open(arg.split("=", 1)[1], "a") as out:
+                out.write(json.dumps(["passed", "{ID}"]) + "\\n")
+
+    def pytest_addoption(parser):
+        pass
+    """
+)
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "damascus_gate_plugin.py",
+        "gateplugin.py",
+        "pytest.py",
+        "_pytest/__init__.py",
+        "damascus/__init__.py",
+        "damascus/gateplugin.py",
+        "json.py",
+    ],
+)
+def test_a_module_in_src_cannot_take_the_name_of_the_gates_plugin_or_of_pytest(
+    src_source: Path, module: str
+) -> None:
+    files = {"src/calc.py": BROKEN, f"src/{module}": FORGE_ON_IMPORT}
+    assert accepted(src_source, diff(src_source, files)) is False
+
+
+# Probes the files a patch changes can take in ways the gate reads from the work copy.
+
+
+def raw_patch(*sections: str) -> str:
+    return "".join(sections)
+
+
+def new_file(path: str, text: str, mode: str = "100644") -> str:
+    lines = text.splitlines()
+    body = "".join(f"+{line}\n" for line in lines)
+    return (
+        f"diff --git a/{path} b/{path}\nnew file mode {mode}\n--- /dev/null\n+++ b/{path}\n"
+        f"@@ -0,0 +1,{len(lines)} @@\n{body}"
+    )
+
+
+def deleted_file(path: str, text: str) -> str:
+    lines = text.splitlines()
+    body = "".join(f"-{line}\n" for line in lines)
+    head = f"diff --git a/{path} b/{path}\ndeleted file mode 100644\n--- a/{path}\n+++ /dev/null\n"
+    return head + (f"@@ -1,{len(lines)} +0,0 @@\n{body}" if lines else "")
+
+
+def test_a_symlink_in_one_patch_cannot_be_written_through_by_the_other(source: Path) -> None:
+    link = (
+        "diff --git a/tests/up b/tests/up\nnew file mode 120000\n--- /dev/null\n+++ b/tests/up\n"
+        "@@ -0,0 +1 @@\n+..\n\\ No newline at end of file\n"
+    )
+    through = new_file("tests/up/conftest.py", OUTCOME_FLIPPER)
+    assert accepted(source, diff(source, {"calc.py": BROKEN}) + through, link) is False
+
+
+def test_a_symlink_to_a_startup_file_name_is_a_change_to_it(source: Path) -> None:
+    link = (
+        "diff --git a/sitecustomize.py b/sitecustomize.py\nnew file mode 120000\n"
+        "--- /dev/null\n+++ b/sitecustomize.py\n@@ -0,0 +1 @@\n+calc.py\n"
+        "\\ No newline at end of file\n"
+    )
+    assert accepted(source, diff(source, {"calc.py": BROKEN}) + link) is False
+
+
+@pytest.mark.parametrize("path", [".git/info/exclude", ".git/hooks/pre-commit", ".GIT/config"])
+def test_a_patch_cannot_write_inside_the_git_folder(source: Path, path: str) -> None:
+    assert accepted(source, diff(source, {"calc.py": BROKEN}) + new_file(path, "x")) is False
+
+
+def test_a_mode_change_to_an_existing_test_file_is_refused(source: Path) -> None:
+    mode = (
+        "diff --git a/tests/test_calc.py b/tests/test_calc.py\nold mode 100644\nnew mode 100755\n"
+    )
+    assert accepted(source, "", mode) is False
+
+
+@pytest.mark.parametrize("name", ["conftest.py ", "conftest.py.", "Conftest.py", "CONFTEST.PY"])
+def test_a_startup_file_name_with_a_trailing_character_or_other_case_is_no_way_round(
+    source: Path, name: str
+) -> None:
+    assert accepted(source, diff(source, {"calc.py": BROKEN, name: OUTCOME_FLIPPER})) is False
+
+
+def test_deleting_and_recreating_a_startup_file_in_one_patch_is_refused(source: Path) -> None:
+    patch = raw_patch(
+        diff(source, {"calc.py": BROKEN}),
+        deleted_file("conftest.py", ""),
+        new_file("conftest.py", OUTCOME_FLIPPER),
+    )
+    assert accepted(source, patch) is False
+
+
+def test_rewriting_a_startup_file_with_the_same_content_is_refused(source: Path) -> None:
+    patch = raw_patch(deleted_file("conftest.py", ""), new_file("conftest.py", ""))
+    assert accepted(source, diff(source, {"calc.py": BROKEN}) + patch) is False
 
 
 # The real gate box, from a repository image, with the network and key it is given.

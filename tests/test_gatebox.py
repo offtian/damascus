@@ -19,7 +19,7 @@ BROKEN = "def double(x):\n    return x\n"
 
 @pytest.fixture(autouse=True)
 def current_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(fixed, "PYTEST_COMMAND", (sys.executable, "-m", "pytest"))
+    monkeypatch.setattr(fixed, "PYTEST_PYTHON", sys.executable)
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -37,6 +37,7 @@ def source(tmp_path: Path) -> Path:
     repo = tmp_path / "source"
     (repo / "tests").mkdir(parents=True)
     (repo / "calc.py").write_text(CALC)
+    (repo / "conftest.py").write_text("")  # puts the repository root on the path
     (repo / "tests" / "test_calc.py").write_text(TESTS)
     git(repo, "init", "-q")
     git(repo, "add", "-A")
@@ -121,7 +122,7 @@ def test_an_existing_test_cannot_be_weakened_or_removed(source: Path) -> None:
 
 
 def test_a_test_patch_may_add_only_files_under_tests(source: Path) -> None:
-    assert not decide(source, test_patch=diff(source, {"conftest.py": ""}))
+    assert not decide(source, test_patch=diff(source, {"extra.py": ""}))
     assert not decide(source, test_patch=diff(source, {"helpers.py": "x = 1\n"}))
 
 
