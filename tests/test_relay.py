@@ -32,8 +32,16 @@ def test_check_allows_plain_model_calls() -> None:
         ("/v1/responses", b"[]", "body is not a JSON object"),
         ("/v1/responses", _body(model=MODEL, api_base="http://x"), "fields not allowed: api_base"),
         ("/v1/chat/completions", _body(user_config={}), "fields not allowed: user_config"),
-        ("/v1/responses", _body(metadata={}, api_key="k"), "fields not allowed: api_key, metadata"),
-        ("/v1/responses", _body(tools=[{"type": "web_search"}]), "only function tools are allowed"),
+        (
+            "/v1/responses",
+            _body(metadata={}, api_key="k"),
+            "fields not allowed: api_key, metadata",
+        ),
+        (
+            "/v1/responses",
+            _body(tools=[{"type": "web_search"}]),
+            "only function tools are allowed",
+        ),
         ("/v1/responses", _body(tools=[{"type": "mcp"}]), "only function tools are allowed"),
         ("/v1/responses", _body(tools={}), "tools is not a list"),
     ],
@@ -77,8 +85,19 @@ for call in calls:
 def _from_box(key: str, *calls: tuple[str, Mapping[str, object]]) -> list[str]:
     args = [f"{url} {json.dumps(body)}" for url, body in calls]
     out = subprocess.run(
-        ["docker", "run", "--rm", "-i", "--network", "damascus-box", "damascus-spike-box"]
-        + ["python", "-", key, *args],
+        [
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--network",
+            "damascus-box",
+            "damascus-spike-box",
+            "python",
+            "-",
+            key,
+            *args,
+        ],
         input=_PROBE,
         capture_output=True,
         text=True,
@@ -157,8 +176,20 @@ with urllib.request.urlopen(urllib.request.Request(url, body.encode(), headers),
 def test_streamed_replies_pass_through() -> None:
     body = json.dumps({**CHAT, "stream": True})
     out = subprocess.run(
-        ["docker", "run", "--rm", "-i", "--network", "damascus-box", "damascus-spike-box"]
-        + ["python", "-", f"{RELAY}/v1/chat/completions", body, _key()],
+        [
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--network",
+            "damascus-box",
+            "damascus-spike-box",
+            "python",
+            "-",
+            f"{RELAY}/v1/chat/completions",
+            body,
+            _key(),
+        ],
         input=_STREAM,
         capture_output=True,
         text=True,

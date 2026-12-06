@@ -1,8 +1,7 @@
 import inspect
 from itertools import product
 
-from hypothesis import given
-from hypothesis import strategies as st
+from hypothesis import given, strategies as st
 
 from damascus.gate import DECISION_TABLE, Decision, TestOutcome, Verdict, gate
 

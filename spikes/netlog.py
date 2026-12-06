@@ -3,6 +3,7 @@
 import os
 import socket
 import sys
+from pathlib import Path
 from typing import Any
 
 LOG = os.environ.get("NETLOG", "/tmp/netlog")
@@ -15,7 +16,7 @@ def _hook(event: str, args: tuple[Any, ...]) -> None:
         target = f"{args[1][0]}:{args[1][1]}"
     else:
         return
-    with open(LOG, "a") as log:
+    with Path(LOG).open("a") as log:
         log.write(target + "\n")
 
 

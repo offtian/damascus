@@ -148,7 +148,7 @@ async def one_run(model: str, tracer: Tracer) -> dict[str, Any]:
             config = RunConfig(workflow_name="sdk-run")
             result = await Runner.run(agent, PROMPT, max_turns=15, run_config=config)
             answer = str(result.final_output)
-        except Exception as exc:  # noqa: BLE001 - the spike records every failure class
+        except Exception as exc:
             stats["error"] = f"{type(exc).__name__}: {exc}"[:300]
             span.record_exception(exc)
             span.set_status(StatusCode.ERROR, stats["error"])
@@ -167,7 +167,8 @@ async def one_run(model: str, tracer: Tracer) -> dict[str, Any]:
         )
         stats["failure"] = failure_of(stats)
         tags = {
-            key: stats[key] for key in ("model", "failure", "tests_pass", "valid_only", "truncated")
+            key: stats[key]
+            for key in ("model", "failure", "tests_pass", "valid_only", "truncated")
         }
         tags["run_id"] = uuid.uuid4().hex[:12]
         tags["prompt_version"] = PROMPT_VERSION
