@@ -415,7 +415,8 @@ def test_the_review_box_returns_the_verdict_and_hands_over_the_patch(
     ((name, _, argv, _),) = fake.started
     assert argv[:4] == list(orchestrator.REVIEWER) and fake.stopped == [name]
     request = reviewer.decode(argv[-1])
-    assert (request["patch"], request["test_patch"], request["spec"]) == ("P", "T", pkg.ticket.spec)
+    sent = (request["patch"], request["test_patch"], request["spec"])
+    assert sent == ("P", "T", pkg.ticket.spec)
     assert request["base_commit"] == pkg.ticket.base_commit
 
 
