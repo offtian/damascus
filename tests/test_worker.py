@@ -22,7 +22,7 @@ from openai.types.responses import (
     ResponseOutputText,
 )
 
-from damascus import settings, worker
+from damascus import fixed, settings, worker
 from damascus.contracts import (
     BoxResult,
     BoxStatus,
@@ -50,7 +50,7 @@ TESTS = (
 @pytest.fixture(autouse=True)
 def quiet_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
     agents.set_tracing_disabled(True)
-    monkeypatch.setattr(settings, "PYTEST_COMMAND", (sys.executable, "-m", "pytest"))
+    monkeypatch.setattr(fixed, "PYTEST_COMMAND", (sys.executable, "-m", "pytest"))
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -237,13 +237,13 @@ def test_a_tool_call_dropped_every_time_is_its_own_failure(source: Path) -> None
     model = Scripted(itertools.repeat(reply(say('{"name": "write_file"'))))
     result, failure = run_worker(source, package_for(source), model)
     assert (result.status, failure) == (BoxStatus.ERROR, "LostToolCall")
-    assert model.asked == settings.LOST_CALL_RETRIES + 1
+    assert model.asked == settings.get().lost_call_retries + 1
 
 
 @pytest.mark.parametrize(
     ("answer", "failure"),
     [
-        (reply(say("x"), output=settings.MAX_REPLY_TOKENS), "Truncated"),
+        (reply(say("x"), output=settings.get().max_reply_tokens), "Truncated"),
         (reply(say("x"), tokens=0, output=0), "NoUsage"),
     ],
 )

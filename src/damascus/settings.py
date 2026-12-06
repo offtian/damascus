@@ -1,58 +1,74 @@
-"""Every tunable value of the box runtime in one place: paths, commands, model, limits, timeouts.
+"""Values that can change from run to run: the model, limits and timeouts.
 
-The dev worker, the reviewer and the gate box run inside a box, the orchestrator starts them, and
-tests change values with `monkeypatch.setattr(settings, "NAME", ...)`, so each module reads
-`settings.NAME` when it uses a value instead of copying it at import.
+Each one has a default here and can be set with a `DAMASCUS_` environment variable, for example
+`DAMASCUS_REVIEW_MAX_TOKENS=200000`. A value that is not valid (a negative timeout, say) stops the
+process at start-up instead of failing in the middle of a run. The orchestrator reads its own
+environment and starts each box with the values it resolved (`box_env`), so a box never reads a
+different value from the one the orchestrator used to size its wait.
 
-Standard library only: the gate box imports this file without the repository's packages.
+Modules call `get()` where they use a value instead of copying it at import, and tests replace
+`get` with a function that returns the settings they need.
 
-Not here: what a box may do (`boxes.HARDENING`, how many local boxes run at once, the monthly
-budget), because the eval runs import those and they belong to the box backend; the protected
-path list, which is part of what the orchestrator enforces; and the prompts.
+Not here: where things sit in a box and what each box runs (`fixed`), what a box may do
+(`boxes.HARDENING`, how many local boxes run at once, the monthly budget), which the eval runs
+import from the box backend, the protected path list, and the prompts.
 """
 
-from pathlib import Path
+from functools import lru_cache
 
-# Where things are inside a box. These match the image built from the Dockerfile.
-SOURCE_REPO = Path("/repo")  # the image's checkout, on a read-only root
-DEV_REPO = Path("/work/repo")  # the writable copy the dev worker edits and the gate box patches
-REVIEW_REPO = Path("/work/review")  # the copy the reviewer reads, with the patches applied
-BASELINE_FILE = Path("/opt/baseline/pytest.txt")  # what the suite passed when the image was built
-TESTS_DIR = "tests"  # changes here are reported as the test patch
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# What a box runs. The agent environment is apart from the repository's own, so the repository's
-# packages and the worker's never see each other; `-P` keeps the working directory off the path.
-AGENT_PYTHON = "/opt/agent/bin/python"
-WORKER_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.worker")
-REVIEWER_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.reviewer")
-GATE_COMMAND = (AGENT_PYTHON, "-P", "-m", "damascus.gatebox")
-PYTEST_COMMAND = ("pytest",)  # the repository's own, found on PATH
+PREFIX = "DAMASCUS_"
 
-# The model. Every box reaches it through the relay and nothing else.
-RELAY_URL = "http://relay:8080/v1"
-LOCAL_MODEL = "qwen3.6:latest"  # the approved local model, for the dev worker and the reviewer
-MAX_REPLY_TOKENS = 4096  # in one reply; a reply that reaches it was cut off
-TEMPERATURE = 0.2  # set here because the default differs from model to model
-LOST_CALL_RETRIES = 2  # extra asks when a reply announces a tool call and returns none
 
-# The dev worker.
-TEST_RESERVE_SECONDS = 180  # kept back from the budget for the final test run and the diff
-TEST_TOOL_SECONDS = 900  # one run_tests call
-TOOL_OUTPUT_CHARS = 4000  # of a tool's output, as the model sees it
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix=PREFIX, frozen=True)
 
-# The reviewer.
-REVIEW_MAX_TURNS = 20
-REVIEW_MAX_TOKENS = 150_000
-REVIEW_SECONDS = 15 * 60
-REVIEW_REMINDERS = 2  # extra rounds when the model answers in prose instead of submitting
-REVIEW_REQUEST_CHARS = 120_000  # of the compressed request; one argument is limited to 128 KiB
+    # The model. Every box reaches it through the relay and nothing else.
+    relay_url: str = "http://relay:8080/v1"
+    local_model: str = (
+        "qwen3.6:latest"  # the approved local model, for the dev worker and reviewer
+    )
+    max_reply_tokens: int = Field(
+        default=4096, gt=0
+    )  # in one reply; a reply that reaches it was cut off
+    temperature: float = Field(
+        default=0.2, ge=0, le=2
+    )  # set because the default differs between models
+    lost_call_retries: int = Field(
+        default=2, ge=0
+    )  # extra asks when a reply announces a call, has none
 
-# The gate box answers with its exit status, so nothing the agent's code prints can change it.
-# Any other status means the check could not be made.
-GATE_SUITE_SECONDS = 1800
-GATE_ACCEPTED_STATUS = 0
-GATE_REJECTED_STATUS = 10
+    # The dev worker.
+    test_reserve_seconds: int = Field(
+        default=180, ge=0
+    )  # kept back for the final test run and the diff
+    test_tool_seconds: int = Field(default=900, gt=0)  # one run_tests call
+    tool_output_chars: int = Field(default=4000, gt=0)  # of a tool's output, as the model sees it
 
-# The orchestrator's waits.
-BOX_GRACE_SECONDS = 300  # how long a box outlives its worker's own deadline
-SLOT_WAIT_SECONDS = 30  # between asks for a free local-model slot
+    # The reviewer.
+    review_max_turns: int = Field(default=20, gt=0)
+    review_max_tokens: int = Field(default=150_000, gt=0)
+    review_seconds: int = Field(default=15 * 60, gt=0)
+    review_reminders: int = Field(default=2, ge=0)  # extra rounds when the model answers in prose
+    review_request_chars: int = Field(
+        default=120_000, gt=0
+    )  # of the compressed request (128 KiB limit)
+
+    # The orchestrator's waits.
+    box_grace_seconds: int = Field(
+        default=300, ge=0
+    )  # how long a box outlives its worker's own deadline
+    slot_wait_seconds: int = Field(default=30, ge=0)  # between asks for a free local-model slot
+
+
+@lru_cache
+def get() -> Settings:
+    """The settings of this process, read from the environment once."""
+    return Settings()
+
+
+def box_env(values: Settings) -> dict[str, str]:
+    """The environment that gives a box the same values: one `DAMASCUS_<NAME>` for each."""
+    return {f"{PREFIX}{name.upper()}": str(value) for name, value in values}

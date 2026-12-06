@@ -38,7 +38,7 @@ from agents import (
 )
 from openai import AsyncOpenAI
 
-from damascus import settings, worker
+from damascus import fixed, settings, worker
 from damascus.worker import BudgetHooks, BudgetSpent, RetryLostCalls, git, resolve
 
 REMINDER = "Call submit_review now with your verdict and reasons."
@@ -63,7 +63,7 @@ Do not answer in prose. Finish by calling submit_review."""
 def encode(request: dict[str, Any]) -> str:
     """The argument a reviewer box is started with."""
     packed = base64.b64encode(zlib.compress(json.dumps(request).encode())).decode()
-    if len(packed) > settings.REVIEW_REQUEST_CHARS:
+    if len(packed) > settings.get().review_request_chars:
         raise ValueError("the patch is too large to review")
     return packed
 
@@ -115,8 +115,8 @@ async def review(
     request: dict[str, Any],
     model: Model,
     *,
-    source: Path = settings.SOURCE_REPO,
-    repo: Path = settings.REVIEW_REPO,
+    source: Path = fixed.SOURCE_REPO,
+    repo: Path = fixed.REVIEW_REPO,
 ) -> dict[str, str]:
     """The reviewer's verdict and reasons; raises if it never submitted one."""
     await apply_patches(request, source, repo)
@@ -137,7 +137,7 @@ async def review(
     async def search(pattern: str) -> str:
         """Search the patched repository's files for a regular expression."""
         _, out = await worker.run(["git", "grep", "-n", "-E", "-e", pattern], repo, 60)
-        return out[: settings.TOOL_OUTPUT_CHARS]
+        return out[: settings.get().tool_output_chars]
 
     @function_tool
     def submit_review(verdict: Verdict, reasons: str) -> str:
@@ -150,17 +150,19 @@ async def review(
         instructions=INSTRUCTIONS,
         tools=[read_file, list_files, search, submit_review],
         model=RetryLostCalls(model),
-        hooks=BudgetHooks(settings.REVIEW_MAX_TOKENS),
+        hooks=BudgetHooks(settings.get().review_max_tokens),
         model_settings=ModelSettings(
-            max_tokens=settings.MAX_REPLY_TOKENS, temperature=settings.TEMPERATURE
+            max_tokens=settings.get().max_reply_tokens, temperature=settings.get().temperature
         ),
         tool_use_behavior={"stop_at_tool_names": ["submit_review"]},
     )
-    async with asyncio.timeout(settings.REVIEW_SECONDS):
+    async with asyncio.timeout(settings.get().review_seconds):
         try:
             history: str | list[Any] = prompt_of(request)
-            for _ in range(1 + settings.REVIEW_REMINDERS):
-                result = await Runner.run(agent, history, max_turns=settings.REVIEW_MAX_TURNS)
+            for _ in range(1 + settings.get().review_reminders):
+                result = await Runner.run(
+                    agent, history, max_turns=settings.get().review_max_turns
+                )
                 if submitted:
                     break
                 # The model answered in prose; remind it how to finish.
@@ -178,7 +180,7 @@ async def main(argv: Sequence[str]) -> None:
     model_name, packed = argv
     tracer = tracing.start_tracing()
     client = AsyncOpenAI(
-        base_url=settings.RELAY_URL, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600
+        base_url=settings.get().relay_url, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600
     )
     request = decode(packed)
     with tracing.traced_run(tracer, "reviewer", prompt_of(request)) as span:
@@ -189,5 +191,5 @@ async def main(argv: Sequence[str]) -> None:
 
 
 if __name__ == "__main__":
-    shutil.rmtree(settings.REVIEW_REPO, ignore_errors=True)
+    shutil.rmtree(fixed.REVIEW_REPO, ignore_errors=True)
     asyncio.run(main(sys.argv[1:]))

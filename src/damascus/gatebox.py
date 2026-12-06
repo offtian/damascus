@@ -13,7 +13,8 @@ a patch that changes or deletes an existing file fails, so the agent cannot weak
 the protected tests always run as they were at the base. The patch is accepted only if every test
 the image's own run passed still passes, and every acceptance test named in the ticket passes.
 
-Standard library only, so it runs from the agent environment without the repository's packages.
+Standard library and `fixed` only: its limits and exit statuses are constants, not settings, so
+nothing in the environment can change what it accepts.
 
     python -P -m damascus.gatebox < request.json
 """
@@ -27,7 +28,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from damascus import settings
+from damascus import fixed
 
 _PASSED = re.compile(r"^PASSED (.+)$", re.MULTILINE)  # ids can hold spaces
 _FAILED = re.compile(r"^(?:FAILED|ERROR) (.+)$", re.MULTILINE)
@@ -69,10 +70,10 @@ def accepted(entry: str, passed: set[str], failed: set[str]) -> bool:
 
 def decide(
     request: dict[str, Any],
-    source: Path = settings.SOURCE_REPO,
-    work: Path = settings.DEV_REPO,
-    baseline: Path = settings.BASELINE_FILE,
-    seconds: float = settings.GATE_SUITE_SECONDS,
+    source: Path = fixed.SOURCE_REPO,
+    work: Path = fixed.DEV_REPO,
+    baseline: Path = fixed.BASELINE_FILE,
+    seconds: float = fixed.GATE_SUITE_SECONDS,
 ) -> bool:
     shutil.copytree(source, work, symlinks=True)
     head = git(work, "rev-parse", "HEAD").stdout.strip()
@@ -88,7 +89,7 @@ def decide(
     if (work / "src").is_dir():
         env["PYTHONPATH"] = str(work / "src")
     done = subprocess.run(
-        [*settings.PYTEST_COMMAND, "-p", "no:cacheprovider", "-q", "-rA"],
+        [*fixed.PYTEST_COMMAND, "-p", "no:cacheprovider", "-q", "-rA"],
         cwd=work,
         env=env,
         capture_output=True,
@@ -105,9 +106,7 @@ def decide(
 
 def main() -> int:
     return (
-        settings.GATE_ACCEPTED_STATUS
-        if decide(json.load(sys.stdin))
-        else settings.GATE_REJECTED_STATUS
+        fixed.GATE_ACCEPTED_STATUS if decide(json.load(sys.stdin)) else fixed.GATE_REJECTED_STATUS
     )
 
 

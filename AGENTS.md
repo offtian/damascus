@@ -62,6 +62,10 @@ Everything runs on one Mac (M3 Max, 64 GB) with no hosting cost; the only spend 
 - **MKG**: the neo4j-labs meta-knowledge-graph repo has no licence. Reimplement from its published design; copy no code.
 - **Personal project**: no firm code or notes in the repo.
 
+## Pull requests
+
+Open a pull request as ready for review once its work is done and `ruff`, `pyright` and `pytest` pass, and run `gh pr ready` on a draft of yours that reaches that point. Keep a PR as a draft only while work or a known failure remains, and say in its description what is left.
+
 ## Merging
 
 Merging is the user's by default. An agent may merge a pull request only when every condition below holds; otherwise it leaves the PR for the user.

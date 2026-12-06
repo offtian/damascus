@@ -51,7 +51,7 @@ from openai import AsyncOpenAI
 from openai.types.responses import ResponseStreamEvent
 from openai.types.responses.response_prompt_param import ResponsePromptParam
 
-from damascus import settings, tracing
+from damascus import fixed, settings, tracing
 from damascus.contracts import BoxResult, BoxStatus, TestReport, WorkPackage
 
 INSTRUCTIONS = (
@@ -108,7 +108,7 @@ class BudgetHooks(AgentHooks[Any]):
     ) -> None:
         if not response.usage.total_tokens:
             raise NoUsage
-        if response.usage.output_tokens >= settings.MAX_REPLY_TOKENS:
+        if response.usage.output_tokens >= settings.get().max_reply_tokens:
             raise Truncated
         self.turns += 1
 
@@ -140,7 +140,7 @@ class RetryLostCalls(Model):
     ) -> ModelResponse:
         names = [tool.name for tool in tools]
         discarded = Usage()
-        for _ in range(settings.LOST_CALL_RETRIES + 1):
+        for _ in range(settings.get().lost_call_retries + 1):
             response = await self.inner.get_response(
                 system_instructions,
                 input,
@@ -235,7 +235,7 @@ def env_for_tests(repo: Path) -> dict[str, str]:
 
 def in_scope(path: str, file_scope: Sequence[str]) -> bool:
     """Tests may always change; any other file must match a glob in the ticket's file scope."""
-    return path.startswith(f"{settings.TESTS_DIR}/") or any(
+    return path.startswith(f"{fixed.TESTS_DIR}/") or any(
         fnmatchcase(path, glob) for glob in file_scope
     )
 
@@ -282,19 +282,21 @@ def make_tools(repo: Path, package: WorkPackage) -> list[FunctionTool]:
         """Search the repository's files for a regular expression; returns file:line:text."""
         code, out = await run(["git", "grep", "-n", "-E", "-e", pattern], repo, 60)
         return (
-            out[: settings.TOOL_OUTPUT_CHARS] if code in (0, 1) else f"search failed: {out[-300:]}"
+            out[: settings.get().tool_output_chars]
+            if code in (0, 1)
+            else f"search failed: {out[-300:]}"
         )
 
     @function_tool
     async def run_tests(ids: list[str]) -> str:
         """Run pytest on the given test ids; an empty list runs the whole suite."""
         _, out = await run(
-            [*settings.PYTEST_COMMAND, "-p", "no:cacheprovider", "-q", *ids],
+            [*fixed.PYTEST_COMMAND, "-p", "no:cacheprovider", "-q", *ids],
             repo,
-            settings.TEST_TOOL_SECONDS,
+            settings.get().test_tool_seconds,
             env_for_tests(repo),
         )
-        return out[-settings.TOOL_OUTPUT_CHARS :]
+        return out[-settings.get().tool_output_chars :]
 
     return [read_file, write_file, list_files, search, run_tests]
 
@@ -325,7 +327,7 @@ async def count_tests(package: WorkPackage, repo: Path, timeout: float) -> TestR
     ids = list(package.ticket.acceptance_tests)  # the whole suite when the ticket names none
     try:
         _, out = await run(
-            [*settings.PYTEST_COMMAND, "-p", "no:cacheprovider", "-q", "-rA", *ids],
+            [*fixed.PYTEST_COMMAND, "-p", "no:cacheprovider", "-q", "-rA", *ids],
             repo,
             timeout,
             env_for_tests(repo),
@@ -353,8 +355,8 @@ async def build_result(
     changed = [name for name in names.split("\0") if name]
     diff = ("diff", "--cached", "--binary", "--no-renames", ticket.base_commit, "--")
     if all(in_scope(name, ticket.file_scope) for name in changed):
-        patch = await git(repo, *diff, ".", f":(exclude){settings.TESTS_DIR}")
-        test_patch = await git(repo, *diff, settings.TESTS_DIR)
+        patch = await git(repo, *diff, ".", f":(exclude){fixed.TESTS_DIR}")
+        test_patch = await git(repo, *diff, fixed.TESTS_DIR)
         report = await count_tests(package, repo, test_seconds)
     else:
         status, patch, test_patch = BoxStatus.ERROR, "", ""
@@ -375,14 +377,14 @@ async def run_loop(
     package: WorkPackage,
     model: Model,
     *,
-    source: Path = settings.SOURCE_REPO,
-    repo: Path = settings.DEV_REPO,
+    source: Path = fixed.SOURCE_REPO,
+    repo: Path = fixed.DEV_REPO,
     seconds: float | None = None,
 ) -> tuple[BoxResult, str]:
     """Run the loop to the end of its budget; return the result and the failure class, if any."""
     budget = package.budget
     total = seconds if seconds is not None else budget.max_minutes * 60
-    loop_seconds = max(total - settings.TEST_RESERVE_SECONDS, total / 2)
+    loop_seconds = max(total - settings.get().test_reserve_seconds, total / 2)
     hooks = BudgetHooks(budget.max_tokens)
     status, failure = BoxStatus.COMPLETED, ""
     try:
@@ -393,7 +395,7 @@ async def run_loop(
             tools=list(make_tools(repo, package)),
             model=RetryLostCalls(model),
             model_settings=ModelSettings(
-                max_tokens=settings.MAX_REPLY_TOKENS, temperature=settings.TEMPERATURE
+                max_tokens=settings.get().max_reply_tokens, temperature=settings.get().temperature
             ),
             hooks=hooks,
         )
@@ -434,7 +436,7 @@ async def main(argv: Sequence[str]) -> None:
     package = WorkPackage.model_validate_json(raw)
     tracer = tracing.start_tracing()  # also stops the SDK sending traces to api.openai.com
     client = AsyncOpenAI(
-        base_url=settings.RELAY_URL, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600
+        base_url=settings.get().relay_url, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600
     )
     model = OpenAIResponsesModel(model=model_name, openai_client=client)
     with tracing.traced_run(tracer, "dev-worker", prompt_of(package)) as span:

@@ -4,7 +4,7 @@ import asyncio
 import json
 import shutil
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from uuid import uuid4
 
@@ -15,7 +15,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Worker
 
-from damascus import boxes, orchestrator, reviewer, settings
+from damascus import boxes, fixed, orchestrator, reviewer, settings
 from damascus.contracts import (
     BoxResult,
     BoxStatus,
@@ -290,13 +290,23 @@ class FakeDocker:
     def __init__(self, log: str, busy: int = 0) -> None:
         self.log, self.busy = log, busy
         self.started: list[tuple[str, str, list[str], list[str]]] = []
+        self.envs: list[Mapping[str, str]] = []
         self.stopped: list[str] = []
 
-    def start(self, name: str, image: str, argv: list[str], models: list[str], **_: Any) -> str:
+    def start(
+        self,
+        name: str,
+        image: str,
+        argv: list[str],
+        models: list[str],
+        env: Mapping[str, str] | None = None,
+        **_: Any,
+    ) -> str:
         if self.busy:
             self.busy -= 1
             raise boxes.NoFreeSlot("busy")
         self.started.append((name, image, argv, models))
+        self.envs.append(env or {})
         return "id"
 
     def docker(self, *args: str, timeout: float) -> str:
@@ -306,7 +316,8 @@ class FakeDocker:
         monkeypatch.setattr(boxes, "start", self.start)
         monkeypatch.setattr(boxes, "stop", self.stopped.append)
         monkeypatch.setattr(orchestrator, "_docker", self.docker)
-        monkeypatch.setattr(settings, "SLOT_WAIT_SECONDS", 0)
+        monkeypatch.setenv("DAMASCUS_SLOT_WAIT_SECONDS", "0")
+        monkeypatch.setattr(settings, "get", lambda: settings.Settings())  # reads the environment
 
 
 def run_activity(pkg: WorkPackage) -> BoxResult:
@@ -321,9 +332,23 @@ def test_the_dev_box_runs_the_worker_and_is_always_removed(
     fake.install(monkeypatch)
     assert run_activity(pkg).status is BoxStatus.COMPLETED
     ((name, image, argv, models),) = fake.started
-    assert (image, models) == ("image:1", [settings.LOCAL_MODEL])
-    assert argv[:4] == list(settings.WORKER_COMMAND) and argv[-1] == pkg.model_dump_json()
+    assert (image, models) == ("image:1", [settings.get().local_model])
+    assert argv[:4] == list(fixed.WORKER_COMMAND) and argv[-1] == pkg.model_dump_json()
     assert name.endswith("-r1-a1") and fake.stopped == [name]
+
+
+def test_the_box_gets_the_settings_the_orchestrator_resolved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pkg = package()
+    fake = FakeDocker(box_log(done_result(pkg)))
+    fake.install(monkeypatch)
+    monkeypatch.setenv("DAMASCUS_REVIEW_MAX_TOKENS", "7000")
+    run_activity(pkg)
+    (env,) = fake.envs
+    assert env["DAMASCUS_REVIEW_MAX_TOKENS"] == "7000"
+    assert env["DAMASCUS_LOCAL_MODEL"] == settings.Settings().local_model
+    assert "DAMASCUS_RELAY_KEY" not in env  # the backend adds the key; settings never carry one
 
 
 def test_a_box_without_a_result_is_removed_and_raises(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -413,7 +438,7 @@ def test_the_review_box_returns_the_verdict_and_hands_over_the_patch(
     fake.install(monkeypatch)
     assert run_review(pkg) is verdict
     ((name, _, argv, _),) = fake.started
-    assert argv[:4] == list(settings.REVIEWER_COMMAND) and fake.stopped == [name]
+    assert argv[:4] == list(fixed.REVIEWER_COMMAND) and fake.stopped == [name]
     request = reviewer.decode(argv[-1])
     sent = (request["patch"], request["test_patch"], request["spec"])
     assert sent == ("P", "T", pkg.ticket.spec)
