@@ -29,7 +29,7 @@ DIFF_COMMAND = (
     f"set -e; cd {REPO}; git add -A >/dev/null; git diff --cached --binary base > {AGENT_DIFF}"
 )
 
-_PASSED = re.compile(r"^PASSED (\S+)", re.MULTILINE)
+_PASSED = re.compile(r"^PASSED (.+)$", re.MULTILINE)  # ids can hold spaces
 
 
 def patch_paths(patch: str) -> set[str]:

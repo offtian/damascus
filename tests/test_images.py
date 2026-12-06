@@ -19,10 +19,12 @@ def test_only_passed_tests_are_counted() -> None:
         "SKIPPED [1] tests/test_b.py:3: not here\n"
         "FAILED tests/test_c.py::test_two - assert 1 == 2\n"
         "PASSED tests/test_a.py::test_three[x-1]\n"
+        "PASSED tests/test_a.py::test_four[a b]\n"
     )
     assert images.passed_ids(output) == {
         "tests/test_a.py::test_one",
         "tests/test_a.py::test_three[x-1]",
+        "tests/test_a.py::test_four[a b]",
     }
 
 
