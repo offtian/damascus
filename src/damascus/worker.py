@@ -25,9 +25,11 @@ from collections import Counter
 from collections.abc import AsyncIterator, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path
+from typing import Any
 
 from agents import (
     Agent,
+    AgentHooks,
     AgentOutputSchemaBase,
     FunctionTool,
     Handoff,
@@ -38,30 +40,19 @@ from agents import (
     ModelTracing,
     OpenAIResponsesModel,
     RunConfig,
+    RunContextWrapper,
     Runner,
     Tool,
     TResponseInputItem,
+    Usage,
     function_tool,
 )
 from openai import AsyncOpenAI
 from openai.types.responses import ResponseStreamEvent
 from openai.types.responses.response_prompt_param import ResponsePromptParam
 
-from damascus import tracing
+from damascus import settings, tracing
 from damascus.contracts import BoxResult, BoxStatus, TestReport, WorkPackage
-
-RELAY = "http://relay:8080/v1"
-SOURCE = Path("/repo")  # the image's checkout, on a read-only root
-WORK = Path("/work/repo")  # the copy the agent edits
-PYTEST = ("pytest",)  # the repository's own, found on PATH
-TESTS_DIR = "tests"  # changes here are reported as the test patch
-
-MAX_OUTPUT = 4096  # tokens in one reply; a reply that reaches it was cut off
-TEMPERATURE = 0.2  # set here because the default differs from model to model
-LOST_RETRIES = 2  # extra asks when a reply announces a tool call and returns none
-RESERVE_SECONDS = 180  # kept back for the final test run and the diff
-TOOL_SECONDS = 900
-TAIL = 4000  # characters of tool output the model sees
 
 INSTRUCTIONS = (
     "You are a careful software engineer working in a Python repository, test-first. Write a "
@@ -89,14 +80,49 @@ class NoUsage(Exception):
     """The model reported no token usage, so the budget cannot be counted."""
 
 
-class Metered(Model):
-    """Count turns and tokens for the model it wraps, and refuse a turn once tokens run out."""
+class BudgetHooks(AgentHooks[Any]):
+    """Stops the run once its token budget is spent, or when a reply cannot be trusted.
 
-    def __init__(self, inner: Model, max_tokens: int) -> None:
-        self.inner = inner
+    It keeps the run's turns and the SDK's usage, so the result can report them even when the
+    run ends on an exception. A turn is an accepted reply, the unit `max_turns` limits.
+    """
+
+    def __init__(self, max_tokens: int) -> None:
         self.max_tokens = max_tokens
+        self.usage = Usage()
         self.turns = 0
-        self.tokens = 0
+
+    async def on_llm_start(
+        self,
+        context: RunContextWrapper[Any],
+        agent: Agent[Any],
+        system_prompt: str | None,
+        input_items: list[TResponseInputItem],
+    ) -> None:
+        self.usage = context.usage
+        if context.usage.total_tokens >= self.max_tokens:
+            raise BudgetSpent
+
+    async def on_llm_end(
+        self, context: RunContextWrapper[Any], agent: Agent[Any], response: ModelResponse
+    ) -> None:
+        if not response.usage.total_tokens:
+            raise NoUsage
+        if response.usage.output_tokens >= settings.MAX_REPLY_TOKENS:
+            raise Truncated
+        self.turns += 1
+
+
+class RetryLostCalls(Model):
+    """The model, asked again when a reply announces a tool call but contains none.
+
+    Ollama sometimes drops a call this way. A hook cannot replace a reply, so this wraps the
+    model. The tokens of every discarded reply are added to the one returned, so the SDK's usage
+    counts them.
+    """
+
+    def __init__(self, inner: Model) -> None:
+        self.inner = inner
 
     async def get_response(
         self,
@@ -113,9 +139,8 @@ class Metered(Model):
         prompt: ResponsePromptParam | None,
     ) -> ModelResponse:
         names = [tool.name for tool in tools]
-        for _ in range(LOST_RETRIES + 1):
-            if self.tokens >= self.max_tokens:
-                raise BudgetSpent
+        discarded = Usage()
+        for _ in range(settings.LOST_CALL_RETRIES + 1):
             response = await self.inner.get_response(
                 system_instructions,
                 input,
@@ -128,14 +153,10 @@ class Metered(Model):
                 conversation_id=conversation_id,
                 prompt=prompt,
             )
-            self.tokens += response.usage.total_tokens
-            if not response.usage.total_tokens:
-                raise NoUsage
-            if response.usage.output_tokens >= MAX_OUTPUT:
-                raise Truncated
             if not lost_call(response, names):
-                self.turns += 1
+                response.usage.add(discarded)
                 return response
+            discarded.add(response.usage)
         raise LostToolCall
 
     def stream_response(  # pragma: no cover - the worker never streams
@@ -214,7 +235,9 @@ def env_for_tests(repo: Path) -> dict[str, str]:
 
 def in_scope(path: str, file_scope: Sequence[str]) -> bool:
     """Tests may always change; any other file must match a glob in the ticket's file scope."""
-    return path.startswith(f"{TESTS_DIR}/") or any(fnmatchcase(path, glob) for glob in file_scope)
+    return path.startswith(f"{settings.TESTS_DIR}/") or any(
+        fnmatchcase(path, glob) for glob in file_scope
+    )
 
 
 def resolve(repo: Path, path: str) -> Path:
@@ -258,18 +281,20 @@ def make_tools(repo: Path, package: WorkPackage) -> list[FunctionTool]:
     async def search(pattern: str) -> str:
         """Search the repository's files for a regular expression; returns file:line:text."""
         code, out = await run(["git", "grep", "-n", "-E", "-e", pattern], repo, 60)
-        return out[:TAIL] if code in (0, 1) else f"search failed: {out[-300:]}"
+        return (
+            out[: settings.TOOL_OUTPUT_CHARS] if code in (0, 1) else f"search failed: {out[-300:]}"
+        )
 
     @function_tool
     async def run_tests(ids: list[str]) -> str:
         """Run pytest on the given test ids; an empty list runs the whole suite."""
         _, out = await run(
-            [*PYTEST, "-p", "no:cacheprovider", "-q", *ids],
+            [*settings.PYTEST_COMMAND, "-p", "no:cacheprovider", "-q", *ids],
             repo,
-            TOOL_SECONDS,
+            settings.TEST_TOOL_SECONDS,
             env_for_tests(repo),
         )
-        return out[-TAIL:]
+        return out[-settings.TOOL_OUTPUT_CHARS :]
 
     return [read_file, write_file, list_files, search, run_tests]
 
@@ -288,7 +313,7 @@ def prompt_of(package: WorkPackage) -> str:
     return "\n\n".join(parts)
 
 
-async def prepare(package: WorkPackage, source: Path, repo: Path) -> None:
+async def copy_checkout(package: WorkPackage, source: Path, repo: Path) -> None:
     """Copy the checkout to a writable place, after checking it is the commit the ticket names."""
     shutil.copytree(source, repo, symlinks=True)
     head = (await git(repo, "rev-parse", "HEAD")).strip()
@@ -300,7 +325,7 @@ async def count_tests(package: WorkPackage, repo: Path, timeout: float) -> TestR
     ids = list(package.ticket.acceptance_tests)  # the whole suite when the ticket names none
     try:
         _, out = await run(
-            [*PYTEST, "-p", "no:cacheprovider", "-q", "-rA", *ids],
+            [*settings.PYTEST_COMMAND, "-p", "no:cacheprovider", "-q", "-rA", *ids],
             repo,
             timeout,
             env_for_tests(repo),
@@ -311,8 +336,13 @@ async def count_tests(package: WorkPackage, repo: Path, timeout: float) -> TestR
     return TestReport(passed=counts["PASSED"], failed=counts["FAILED"], errors=counts["ERROR"])
 
 
-async def finish(
-    package: WorkPackage, repo: Path, status: BoxStatus, metered: Metered, test_seconds: float
+async def build_result(
+    package: WorkPackage,
+    repo: Path,
+    status: BoxStatus,
+    turns: int,
+    tokens: int,
+    test_seconds: float,
 ) -> BoxResult:
     """The result, from the repository as it now stands."""
     ticket = package.ticket
@@ -323,8 +353,8 @@ async def finish(
     changed = [name for name in names.split("\0") if name]
     diff = ("diff", "--cached", "--binary", "--no-renames", ticket.base_commit, "--")
     if all(in_scope(name, ticket.file_scope) for name in changed):
-        patch = await git(repo, *diff, ".", f":(exclude){TESTS_DIR}")
-        test_patch = await git(repo, *diff, TESTS_DIR)
+        patch = await git(repo, *diff, ".", f":(exclude){settings.TESTS_DIR}")
+        test_patch = await git(repo, *diff, settings.TESTS_DIR)
         report = await count_tests(package, repo, test_seconds)
     else:
         status, patch, test_patch = BoxStatus.ERROR, "", ""
@@ -336,33 +366,36 @@ async def finish(
         patch=patch,
         test_patch=test_patch,
         tests=report,
-        turns_used=metered.turns,
-        tokens_used=metered.tokens,
+        turns_used=turns,
+        tokens_used=tokens,
     )
 
 
-async def work(
+async def run_loop(
     package: WorkPackage,
     model: Model,
     *,
-    source: Path = SOURCE,
-    repo: Path = WORK,
+    source: Path = settings.SOURCE_REPO,
+    repo: Path = settings.DEV_REPO,
     seconds: float | None = None,
 ) -> tuple[BoxResult, str]:
     """Run the loop to the end of its budget; return the result and the failure class, if any."""
     budget = package.budget
     total = seconds if seconds is not None else budget.max_minutes * 60
-    loop_seconds = max(total - RESERVE_SECONDS, total / 2)
-    metered = Metered(model, budget.max_tokens)
+    loop_seconds = max(total - settings.TEST_RESERVE_SECONDS, total / 2)
+    hooks = BudgetHooks(budget.max_tokens)
     status, failure = BoxStatus.COMPLETED, ""
     try:
-        await prepare(package, source, repo)
+        await copy_checkout(package, source, repo)
         agent = Agent(
             name="dev",
             instructions=INSTRUCTIONS,
             tools=list(make_tools(repo, package)),
-            model=metered,
-            model_settings=ModelSettings(max_tokens=MAX_OUTPUT, temperature=TEMPERATURE),
+            model=RetryLostCalls(model),
+            model_settings=ModelSettings(
+                max_tokens=settings.MAX_REPLY_TOKENS, temperature=settings.TEMPERATURE
+            ),
+            hooks=hooks,
         )
         async with asyncio.timeout(loop_seconds):
             await Runner.run(
@@ -378,7 +411,9 @@ async def work(
     except Exception as exc:
         status, failure = BoxStatus.ERROR, type(exc).__name__
     try:
-        return await finish(package, repo, status, metered, total - loop_seconds), failure
+        return await build_result(
+            package, repo, status, hooks.turns, hooks.usage.total_tokens, total - loop_seconds
+        ), failure
     except Exception as exc:
         ticket = package.ticket
         empty = BoxResult(
@@ -388,8 +423,8 @@ async def work(
             patch="",
             test_patch="",
             tests=TestReport(passed=0, failed=0, errors=0),
-            turns_used=metered.turns,
-            tokens_used=metered.tokens,
+            turns_used=hooks.turns,
+            tokens_used=hooks.usage.total_tokens,
         )
         return empty, failure or type(exc).__name__
 
@@ -398,10 +433,12 @@ async def main(argv: Sequence[str]) -> None:
     model_name, raw = argv
     package = WorkPackage.model_validate_json(raw)
     tracer = tracing.start_tracing()  # also stops the SDK sending traces to api.openai.com
-    client = AsyncOpenAI(base_url=RELAY, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600)
+    client = AsyncOpenAI(
+        base_url=settings.RELAY_URL, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600
+    )
     model = OpenAIResponsesModel(model=model_name, openai_client=client)
     with tracing.traced_run(tracer, "dev-worker", prompt_of(package)) as span:
-        result, failure = await work(package, model)
+        result, failure = await run_loop(package, model)
         tags = {"model": model_name, "status": result.status, "failure": failure or "none"}
         tracing.record_outcome(span, result.status, tags)
     print("RESULT " + result.model_dump_json(), flush=True)

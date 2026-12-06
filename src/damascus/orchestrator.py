@@ -6,8 +6,10 @@ except gate() is an activity, so a finished one is not run again after an orches
 """
 
 import asyncio
+import json
 import os
 import posixpath
+import subprocess
 import tempfile
 from datetime import timedelta
 from enum import StrEnum
@@ -17,6 +19,7 @@ from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
+    from damascus import boxes, images, reviewer, settings
     from damascus.contracts import MAX_BOX_MINUTES, BoxResult, BoxStatus, Ticket, WorkPackage
     from damascus.gate import Decision, TestOutcome, Verdict, gate
 
@@ -91,24 +94,140 @@ class TicketOutcome(StrEnum):
 # and PR branch on activity.info().workflow_id, which is unique per ticket revision.
 
 
+GATE_SECONDS = MAX_BOX_MINUTES * 60
+
+
+def _docker(*args: str, timeout: float) -> str:
+    done = subprocess.run(
+        ["docker", *args], capture_output=True, text=True, check=False, timeout=timeout
+    )
+    return done.stdout + done.stderr
+
+
+def _gate_box(name: str, image: str, request: str) -> int:
+    """Exit status of a gate box: no network, no relay key, the same hardening as every box."""
+    argv = ["docker", "run", "--rm", "-i", f"--name={name}", "--network=none", *boxes.HARDENING]
+    try:
+        done = subprocess.run(
+            [*argv, image, *settings.GATE_COMMAND],
+            input=request,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=GATE_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return -1
+    return done.returncode
+
+
+def box_result(log: str) -> BoxResult:
+    """The BoxResult on the last RESULT line of a box's log; code the agent ran may print more."""
+    lines = [line for line in log.splitlines() if line.startswith("RESULT ")]
+    if not lines:
+        raise ValueError("the box printed no result")
+    return BoxResult.model_validate_json(lines[-1].removeprefix("RESULT "))
+
+
+async def _run_box(name: str, image: str, argv: list[str], seconds: int) -> str:
+    """Start a box on the local model, wait for it to exit and return its log; always remove it."""
+    try:
+        while True:
+            try:
+                await asyncio.to_thread(
+                    boxes.start, name, image, argv, [settings.LOCAL_MODEL], seconds=seconds
+                )
+                break
+            except boxes.NoFreeSlot:
+                await asyncio.sleep(settings.SLOT_WAIT_SECONDS)
+        await asyncio.to_thread(_docker, "wait", name, timeout=seconds + 60)
+        return await asyncio.to_thread(_docker, "logs", name, timeout=60)
+    finally:
+        await asyncio.to_thread(boxes.stop, name)
+
+
 @activity.defn
 async def build_image(ticket: Ticket) -> str:
-    raise NotImplementedError
+    """The image for the ticket's repository at its base commit; reused if it exists."""
+    token = os.environ.get("GITHUB_TOKEN")
+    return await asyncio.to_thread(images.build, ticket.repo, ticket.base_commit, token)
 
 
 @activity.defn
 async def run_dev_box(package: WorkPackage, image: str) -> BoxResult:
-    raise NotImplementedError
+    """Run the dev worker in a box and return the result it printed.
+
+    The box and its relay key are removed whether or not a result came back. A box that
+    printed no result raises, so the workflow's retry policy runs it again.
+    """
+    ticket = package.ticket
+    name = f"dev-{ticket.ticket_id}-r{ticket.spec_revision}-a{activity.info().attempt}"
+    seconds = min(
+        package.budget.max_minutes * 60 + settings.BOX_GRACE_SECONDS, MAX_BOX_MINUTES * 60
+    )
+    log = await _run_box(
+        name,
+        image,
+        [*settings.WORKER_COMMAND, settings.LOCAL_MODEL, package.model_dump_json()],
+        seconds,
+    )
+    result = box_result(log)
+    if (result.ticket_id, result.spec_revision) != (ticket.ticket_id, ticket.spec_revision):
+        raise ValueError("the box returned the result of another ticket")
+    return result
 
 
 @activity.defn
 async def run_review_box(ticket: Ticket, result: BoxResult, image: str) -> Verdict:
-    raise NotImplementedError
+    """Have a reviewer box read the patch against the spec and return its verdict.
+
+    The reasons stay in the box's trace for the person reading it; only the verdict goes on.
+    """
+    request = reviewer.encode(
+        {
+            "base_commit": ticket.base_commit,
+            "spec": ticket.spec,
+            "acceptance_tests": list(ticket.acceptance_tests),
+            "patch": result.patch,
+            "test_patch": result.test_patch,
+            "tests": result.tests.model_dump(),
+        }
+    )
+    name = f"review-{ticket.ticket_id}-r{ticket.spec_revision}-a{activity.info().attempt}"
+    seconds = settings.REVIEW_SECONDS + settings.BOX_GRACE_SECONDS
+    log = await _run_box(
+        name, image, [*settings.REVIEWER_COMMAND, settings.LOCAL_MODEL, request], seconds
+    )
+    lines = [line for line in log.splitlines() if line.startswith("REVIEW ")]
+    if not lines:
+        raise ValueError("the reviewer printed no verdict")
+    return Verdict(json.loads(lines[-1].removeprefix("REVIEW "))["verdict"])
 
 
 @activity.defn
 async def run_gate_tests(ticket: Ticket, result: BoxResult, image: str) -> TestOutcome:
-    raise NotImplementedError
+    """Run the repository's own tests on the patch in a fresh box with no network.
+
+    The box answers with its exit status (see gatebox), so nothing the agent's code prints can
+    change the outcome. A box that did not answer, or answered anything else, is ERROR.
+    """
+    name = f"gate-{ticket.ticket_id}-r{ticket.spec_revision}-a{activity.info().attempt}"
+    request = json.dumps(
+        {
+            "base_commit": ticket.base_commit,
+            "patch": result.patch,
+            "test_patch": result.test_patch,
+            "acceptance_tests": list(ticket.acceptance_tests),
+        }
+    )
+    try:
+        status = await asyncio.to_thread(_gate_box, name, image, request)
+    finally:
+        await asyncio.to_thread(_docker, "rm", "-f", name, timeout=60)
+    return {
+        settings.GATE_ACCEPTED_STATUS: TestOutcome.PASS,
+        settings.GATE_REJECTED_STATUS: TestOutcome.FAIL,
+    }.get(status, TestOutcome.ERROR)
 
 
 @activity.defn

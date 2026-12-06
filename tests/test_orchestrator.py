@@ -1,6 +1,7 @@
 """Runs the ticket workflow on a real local Temporal dev server."""
 
 import asyncio
+import json
 import shutil
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -11,9 +12,10 @@ import pytest
 from temporalio import activity
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
-from temporalio.testing import WorkflowEnvironment
+from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Worker
 
+from damascus import boxes, orchestrator, reviewer, settings
 from damascus.contracts import (
     BoxResult,
     BoxStatus,
@@ -28,6 +30,7 @@ from damascus.orchestrator import (
     TASK_QUEUE,
     TicketOutcome,
     TicketWorkflow,
+    box_result,
     check_protected_paths,
     workflow_id,
 )
@@ -243,3 +246,193 @@ def test_check_protected_paths(patch: str, protected: bool) -> None:
         tokens_used=0,
     )
     assert asyncio.run(check_protected_paths(result)) is protected
+
+
+def recorder(calls: list[tuple[str, ...]]) -> Callable[..., str]:
+    """A stand-in for the docker CLI that notes what it was asked."""
+
+    def docker(*args: str, timeout: float) -> str:
+        calls.append(args)
+        return ""
+
+    return docker
+
+
+def box_log(result: BoxResult, *extra: str) -> str:
+    return "\n".join(["OTLP {}", *extra, "RESULT " + result.model_dump_json()])
+
+
+def done_result(pkg: WorkPackage, **update: Any) -> BoxResult:
+    return BoxResult(
+        ticket_id=pkg.ticket.ticket_id,
+        spec_revision=pkg.ticket.spec_revision,
+        status=BoxStatus.COMPLETED,
+        patch="",
+        test_patch="",
+        tests=TestReport(passed=1, failed=0, errors=0),
+        turns_used=1,
+        tokens_used=1,
+    ).model_copy(update=update)
+
+
+def test_the_last_result_line_counts() -> None:
+    pkg = package()
+    forged = done_result(pkg, status=BoxStatus.ERROR)
+    real = done_result(pkg)
+    assert box_result("RESULT " + forged.model_dump_json() + "\n" + box_log(real)) == real
+    with pytest.raises(ValueError, match="no result"):
+        box_result("OTLP {}\nsome output")
+
+
+class FakeDocker:
+    """Stands in for boxes and the docker CLI; records what the activity asked for."""
+
+    def __init__(self, log: str, busy: int = 0) -> None:
+        self.log, self.busy = log, busy
+        self.started: list[tuple[str, str, list[str], list[str]]] = []
+        self.stopped: list[str] = []
+
+    def start(self, name: str, image: str, argv: list[str], models: list[str], **_: Any) -> str:
+        if self.busy:
+            self.busy -= 1
+            raise boxes.NoFreeSlot("busy")
+        self.started.append((name, image, argv, models))
+        return "id"
+
+    def docker(self, *args: str, timeout: float) -> str:
+        return self.log if args[0] == "logs" else ""
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(boxes, "start", self.start)
+        monkeypatch.setattr(boxes, "stop", self.stopped.append)
+        monkeypatch.setattr(orchestrator, "_docker", self.docker)
+        monkeypatch.setattr(settings, "SLOT_WAIT_SECONDS", 0)
+
+
+def run_activity(pkg: WorkPackage) -> BoxResult:
+    return asyncio.run(ActivityEnvironment().run(orchestrator.run_dev_box, pkg, "image:1"))
+
+
+def test_the_dev_box_runs_the_worker_and_is_always_removed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pkg = package()
+    fake = FakeDocker(box_log(done_result(pkg)), busy=2)
+    fake.install(monkeypatch)
+    assert run_activity(pkg).status is BoxStatus.COMPLETED
+    ((name, image, argv, models),) = fake.started
+    assert (image, models) == ("image:1", [settings.LOCAL_MODEL])
+    assert argv[:4] == list(settings.WORKER_COMMAND) and argv[-1] == pkg.model_dump_json()
+    assert name.endswith("-r1-a1") and fake.stopped == [name]
+
+
+def test_a_box_without_a_result_is_removed_and_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeDocker("OTLP {}")
+    fake.install(monkeypatch)
+    with pytest.raises(ValueError, match="no result"):
+        run_activity(package())
+    assert len(fake.stopped) == 1
+
+
+def test_another_tickets_result_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    pkg = package()
+    FakeDocker(box_log(done_result(pkg, ticket_id=uuid4()))).install(monkeypatch)
+    with pytest.raises(ValueError, match="another ticket"):
+        run_activity(pkg)
+
+
+@pytest.mark.parametrize(
+    ("status", "outcome"),
+    [
+        (0, TestOutcome.PASS),
+        (10, TestOutcome.FAIL),
+        (1, TestOutcome.ERROR),  # a crash
+        (-1, TestOutcome.ERROR),  # a timeout
+        (125, TestOutcome.ERROR),  # docker itself failed
+        (137, TestOutcome.ERROR),  # killed
+    ],
+)
+def test_the_gate_outcome_comes_only_from_the_exit_status(
+    monkeypatch: pytest.MonkeyPatch, status: int, outcome: TestOutcome
+) -> None:
+    pkg = package()
+    asked: list[tuple[str, str, str]] = []
+    removed: list[tuple[str, ...]] = []
+
+    def gate_box(name: str, image: str, request: str) -> int:
+        asked.append((name, image, request))
+        return status
+
+    monkeypatch.setattr(orchestrator, "_gate_box", gate_box)
+    monkeypatch.setattr(orchestrator, "_docker", recorder(removed))
+    result = done_result(pkg, patch="P", test_patch="T")
+    got = asyncio.run(
+        ActivityEnvironment().run(orchestrator.run_gate_tests, pkg.ticket, result, "image:1")
+    )
+    assert got is outcome
+    ((name, image, request),) = asked
+    assert (image, removed) == ("image:1", [("rm", "-f", name)])
+    assert json.loads(request) == {
+        "base_commit": pkg.ticket.base_commit,
+        "patch": "P",
+        "test_patch": "T",
+        "acceptance_tests": list(pkg.ticket.acceptance_tests),
+    }
+
+
+def test_the_gate_box_is_removed_even_when_it_cannot_be_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    removed: list[tuple[str, ...]] = []
+
+    def gate_box(name: str, image: str, request: str) -> int:
+        raise OSError("docker is not running")
+
+    monkeypatch.setattr(orchestrator, "_gate_box", gate_box)
+    monkeypatch.setattr(orchestrator, "_docker", recorder(removed))
+    pkg = package()
+    env = ActivityEnvironment()
+    with pytest.raises(OSError, match="docker"):
+        asyncio.run(env.run(orchestrator.run_gate_tests, pkg.ticket, done_result(pkg), "image:1"))
+    assert len(removed) == 1
+
+
+def run_review(pkg: WorkPackage) -> Verdict:
+    result = done_result(pkg, patch="P", test_patch="T")
+    return asyncio.run(
+        ActivityEnvironment().run(orchestrator.run_review_box, pkg.ticket, result, "image:1")
+    )
+
+
+@pytest.mark.parametrize("verdict", list(Verdict))
+def test_the_review_box_returns_the_verdict_and_hands_over_the_patch(
+    monkeypatch: pytest.MonkeyPatch, verdict: Verdict
+) -> None:
+    pkg = package()
+    fake = FakeDocker("REVIEW " + json.dumps({"verdict": verdict.value, "reasons": "because"}))
+    fake.install(monkeypatch)
+    assert run_review(pkg) is verdict
+    ((name, _, argv, _),) = fake.started
+    assert argv[:4] == list(settings.REVIEWER_COMMAND) and fake.stopped == [name]
+    request = reviewer.decode(argv[-1])
+    sent = (request["patch"], request["test_patch"], request["spec"])
+    assert sent == ("P", "T", pkg.ticket.spec)
+    assert request["base_commit"] == pkg.ticket.base_commit
+
+
+@pytest.mark.parametrize(
+    ("log", "error"),
+    [
+        ("OTLP {}", ValueError),  # no verdict
+        ('REVIEW {"verdict": "LGTM", "reasons": "x"}', ValueError),  # not one of the three
+        ("REVIEW not json", ValueError),
+    ],
+)
+def test_a_review_without_a_valid_verdict_raises_and_the_box_is_removed(
+    monkeypatch: pytest.MonkeyPatch, log: str, error: type[Exception]
+) -> None:
+    fake = FakeDocker(log)
+    fake.install(monkeypatch)
+    with pytest.raises(error):
+        run_review(package())
+    assert len(fake.stopped) == 1
