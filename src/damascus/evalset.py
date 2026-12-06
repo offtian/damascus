@@ -414,14 +414,17 @@ def export() -> None:
     written = 0
     for result in accepted:
         c = result.candidate
-        pr = json.loads(
-            subprocess.run(
-                ["gh", "api", f"repos/{REPO}/pulls/{c.pr}"],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout
+        got = subprocess.run(
+            ["gh", "api", f"repos/{REPO}/pulls/{c.pr}"],
+            capture_output=True,
+            text=True,
+            check=False,
         )
+        if got.returncode and "HTTP 404" in got.stderr:
+            print(f"#{c.pr} skipped: GitHub no longer has it, so it has no title or body")
+            continue
+        got.check_returncode()
+        pr = json.loads(got.stdout)
         if pr["created_at"] < SPLIT_DATE:
             continue  # opened before the split, so its diff was public before the cutoff
         diff = ("diff", "--binary", "--no-renames", c.base, c.merge, "--")
