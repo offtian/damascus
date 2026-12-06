@@ -63,6 +63,19 @@ RUN git init -q && git add -A && git -c user.name=base -c user.email=base@localh
 FROM scratch AS scorer
 COPY src/damascus/scoring.py /score.py
 
+# The dev worker's own environment, apart from the repository's: the Agents SDK and what it
+# needs, installed from this project's lockfile so no release is adopted that the lockfile
+# does not name. The worker's modules go into the same environment, so the repository's Python
+# never sees them and the worker never sees the repository's packages.
+FROM python:3.13-slim AS agent
+RUN pip install --no-cache-dir uv==0.11.26
+WORKDIR /src
+COPY pyproject.toml uv.lock ./
+RUN uv export --frozen --no-dev --no-emit-project --no-hashes -o requirements.txt \
+    && uv venv -q /opt/agent && VIRTUAL_ENV=/opt/agent uv pip install -q -r requirements.txt
+COPY src/damascus/__init__.py src/damascus/contracts.py src/damascus/tracing.py src/damascus/worker.py \
+    /opt/agent/lib/python3.13/site-packages/damascus/
+
 # A repository at one commit, ready for a box that has no network: dependencies installed from
 # the lockfile, the tools the tests download on first use already fetched, and the whole suite
 # run once with its result kept in the image. The GitHub token is a build secret read by the
@@ -100,6 +113,8 @@ RUN pyright --version
 RUN pytest -p no:cacheprovider -q -rA > /opt/baseline/pytest.txt \
     || { cat /opt/baseline/pytest.txt; exit 1; }
 RUN git clean -qfdx
+# Last, so a change to the worker rebuilds only this layer. Run it as /opt/agent/bin/python -P -m damascus.worker.
+COPY --from=agent /opt/agent /opt/agent
 
 # LiteLLM v1.111.0, pinned by digest and cosign-verified, with its config baked in so the
 # relay needs no host folder shared with Docker.

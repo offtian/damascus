@@ -18,7 +18,8 @@ Plan 1 Phase 1 (contracts and spikes). Each step's gate and answer are in [Plan 
 | Plan 1 2.3 box run and reaper | Built and merged on the harness branch: hardened boxes, 60-minute deadline, reaper revokes keys |
 | Plan 1 2.5 concurrency and spend guard | Built: `boxes.start` allows 2 local-model boxes at once (refuses a third) and caps a hosted key at what is left of $50 for the month, read from the relay's spend log |
 | Plan 1 2.1 box image build | Built: `damascus.images` builds an image per (repo, commit); the suite passes at build and offline with identical results, and the token is in no layer. No Postgres sidecar yet, as no test needs one |
-| Plan 1 2.4 dev worker loop | Build it (T25, 6 Dec); no longer waits on Plan 4 0.4, which now decides only the memory loop |
+| Plan 1 2.4 dev worker loop | Built (T25, 6 Dec): `damascus.worker` runs in the box image's own agent environment and returns a `BoxResult`; tested with a scripted model. `run_dev_box` still has to start it. The paired run in Plan 4 0.4 decides only the memory loop |
+| Plan 1 2.6 protected paths | Built earlier with the workflow: the list is in `orchestrator.py` and a test plants a diff for each path. Running the protected tests from the base branch is left to the gate box (3.2). CODEOWNERS is still open |
 | Plan 4 1.2 eval set | `damascus.evalset` written; full run in progress |
 | Plan 4 1.3 scorer and runner | Harbor runs the eval set (T5); the scorer runs as each task's separate offline verifier, signed off with PR #14 (T15) |
 

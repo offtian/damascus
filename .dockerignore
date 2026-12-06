@@ -1,6 +1,8 @@
 # Send the build only what the images copy.
 *
 !spikes
+!pyproject.toml
+!uv.lock
 !src
 !relay
 **/__pycache__
