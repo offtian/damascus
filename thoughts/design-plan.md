@@ -177,11 +177,11 @@ Everything runs on one Mac around one Postgres: the orchestrator, the boxes, the
 | Memory | A recall package built into each `WorkPackage`; three read-plus-flag MCP tools (search, cite, flag-wrong) for the spec agent | Postgres + pgvector; Hindsight to be spiked as the recall store |
 | Event writer | Batches span events into `session_events`, scans for secrets before writing, and tags tool failures by deterministic class; never on the request path | asyncio queue, `COPY` batches |
 | Workers | Extract at ticket end; guard and gate candidates; later, consolidate skills | Background jobs started by the orchestrator; local or hosted models is decision T7 (recommended: local on Ollama) |
-| Eval runner | Replay suite per memory release and per agent model | Inspect AI + inspect\_swe, local boxes, deterministic graders, results in Postgres |
+| Eval runner | Replay suite per memory release and per agent model | Harbor, local boxes, deterministic graders, results in Postgres |
 
 ### Language: Python throughout
 
-Write Damascus in Python. It is I/O-bound and model latency dominates, so Rust's speed buys nothing measurable. Every dependency the plan leans on has a first-class Python library: the OpenAI Agents SDK, Temporal, LiteLLM, Slack Bolt, Inspect AI and the stats tooling. It is also your core stack, which matters more for velocity than anything a language switch would gain.
+Write Damascus in Python. It is I/O-bound and model latency dominates, so Rust's speed buys nothing measurable. Every dependency the plan leans on has a first-class Python library: the OpenAI Agents SDK, Temporal, LiteLLM, Slack Bolt, Harbor and the stats tooling. It is also your core stack, which matters more for velocity than anything a language switch would gain.
 
 - **Correctness where it matters.** The plain-code orchestrator and `gate()` are the security boundary, so hold them to a higher bar: pyright strict, frozen attrs or Pydantic models at every boundary, verdicts as closed enums that `gate()` matches exhaustively, and property-based tests (Hypothesis) on the gate's decision table.
 - **When to revisit.** TypeScript only if you build a rich web UI for review and dashboards (the Agents SDK also has a TypeScript version, so that stays open). Rust only for a profiled hot path, which nothing in this design has yet.

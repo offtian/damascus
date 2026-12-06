@@ -16,10 +16,11 @@ Plan 1 Phase 1 (contracts and spikes). Each step's gate and answer are in [Plan 
 | Plan 4 1.1 split date, test speed | Done: split 1 Jul 2026, suite 91 s in a box |
 | Plan 1 2.2 relay | Built: hardened LiteLLM behind an allowlisting front proxy; 10 of 10 tool-call runs valid through it |
 | Plan 1 2.3 box run and reaper | Built and merged on the harness branch: hardened boxes, 60-minute deadline, reaper revokes keys |
-| Plan 1 2.5 concurrency and spend guard | Built: `boxes.start` allows 2 local-model boxes at once (waits or refuses) and caps a hosted key at what is left of $50 for the month, read from the relay's spend log |
+| Plan 1 2.5 concurrency and spend guard | Built: `boxes.start` allows 2 local-model boxes at once (refuses a third) and caps a hosted key at what is left of $50 for the month, read from the relay's spend log |
 | Plan 1 2.1 box image build | Built: `damascus.images` builds an image per (repo, commit); the suite passes at build and offline with identical results, and the token is in no layer. No Postgres sidecar yet, as no test needs one |
 | Plan 1 2.4 dev worker loop | Build it (T25, 6 Dec); no longer waits on Plan 4 0.4, which now decides only the memory loop |
 | Plan 4 1.2 eval set | `damascus.evalset` written; full run in progress |
+| Plan 4 1.3 scorer and runner | Harbor runs the eval set (T5); the scorer runs as each task's separate offline verifier and waits on your sign-off (T15) |
 
 ## How to use these plans
 

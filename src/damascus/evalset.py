@@ -7,10 +7,16 @@ lockfile at the parent. Upstream code only ever runs in builds and boxes.
     uv run python -m damascus.evalset build [--limit N] [--jobs N]
     uv run python -m damascus.evalset export
 
+    uv run python -m damascus.evalset images
+
 `build` adds a line per PR to data/validations.jsonl and skips PRs already there, so it can be
-stopped and rerun. `export` writes a task folder for each kept PR. Its image is
-`damascus-task:<pr>`, built with
-`docker build --target task --build-arg LOCK_AT=<base> --build-arg BASE_COMMIT=<base>`.
+stopped and rerun. `export` writes a Harbor task folder for each kept PR, and `images` builds
+the `damascus-task:<pr>` image each one runs in.
+
+In a task, the agent's box joins only the internal network the relay is on. When the agent
+stops, its diff is saved as an artifact, and a verifier in a fresh copy of the image, with no
+network, scores it with the scorer copied in as tests/score.py. The hidden tests live only in
+the verifier's image, so the agent never sees them.
 """
 
 import argparse
@@ -18,6 +24,7 @@ import json
 import re
 import shutil
 import subprocess
+import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -29,6 +36,7 @@ from pydantic import StringConstraints, ValidationError
 
 from damascus.boxes import HARDENING
 from damascus.contracts import Frozen
+from damascus.scoring import AGENT_DIFF, DIFF_COMMAND
 
 REPO = "openai/openai-agents-python"
 # Later than the June 2026 training cutoff of the newest model under evaluation.
@@ -37,6 +45,7 @@ RUNS = 3
 ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "data" / "validations.jsonl"
 TASKS = ROOT / "data" / "tasks"
+SCORER = ROOT / "src" / "damascus" / "scoring.py"
 HISTORY_IMAGE = "damascus-seed-history"
 MARKER = "@@outcomes "
 
@@ -172,7 +181,7 @@ def _image(candidate: Candidate) -> str:
     return f"damascus-seed:{candidate.lock[:12]}"
 
 
-def docker_build(*args: str) -> None:
+def _docker_build(*args: str) -> None:
     _docker("build", "-q", *args, str(ROOT), timeout=900)
 
 
@@ -273,7 +282,7 @@ def _record(results: Iterable[Validation]) -> None:
 
 
 def build(limit: int | None, jobs: int) -> None:
-    docker_build("--target", "seed-history", "-t", HISTORY_IMAGE)
+    _docker_build("--target", "seed-history", "-t", HISTORY_IMAGE)
     done = {v.candidate.merge for v in load()}
     todo = [c for c in candidates() if c.merge not in done][:limit]
     by_lock: dict[str, list[Candidate]] = {}
@@ -283,7 +292,7 @@ def build(limit: int | None, jobs: int) -> None:
     with ThreadPoolExecutor(jobs) as pool:
         for group in by_lock.values():
             try:
-                docker_build(
+                _docker_build(
                     "--target",
                     "seed",
                     "--build-arg",
@@ -299,15 +308,39 @@ def build(limit: int | None, jobs: int) -> None:
             subprocess.run(["docker", "rmi", _image(group[0])], capture_output=True, check=False)
 
 
+# The agent's box: on the internal network whose only other member is the relay.
+_AGENT_COMPOSE = """services:
+  main:
+    networks: [damascus-box]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+networks:
+  damascus-box:
+    external: true
+"""
+
+# The verifier's box: no network at all.
+_VERIFIER_COMPOSE = """services:
+  main:
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+"""
+
+
 def task_files(
     result: Validation, title: str, body: str, patches: Mapping[str, str]
 ) -> dict[str, str]:
-    """A Harbor task directory, without the verifier script that scores a run."""
+    """A Harbor task folder for one kept PR."""
     c = result.candidate
+    image = f"damascus-task:{c.pr}"
     description = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL).strip()
     toml = "\n".join(
         [
             'schema_version = "1.4"',
+            f'artifacts = ["{AGENT_DIFF}"]',
             "",
             "[task]",
             f'name = "damascus/openai-agents-python-{c.pr}"',
@@ -319,8 +352,19 @@ def task_files(
             f"merged_at_unix = {int(datetime.fromisoformat(c.merged_at).timestamp())}",
             "",
             "[environment]",
-            f'docker_image = "damascus-task:{c.pr}"',
-            'network_mode = "no-network"',
+            f'docker_image = "{image}"',
+            "cpus = 2",
+            "memory_mb = 4096",
+            "",
+            "[agent]",
+            "timeout_sec = 3600  # no box outlives an hour",
+            "",
+            "[verifier]",
+            'environment_mode = "separate"',
+            "timeout_sec = 2000",
+            "",
+            "[[verifier.collect]]",
+            f"command = {json.dumps(DIFF_COMMAND)}",
             "",
         ]
     )
@@ -328,11 +372,30 @@ def task_files(
     return {
         "task.toml": toml,
         "instruction.md": f"# {title}\n\n{description}\n",
+        "environment/docker-compose.yaml": _AGENT_COMPOSE,
         "solution/solution.patch": patches["solution"],
         "solution/solve.sh": '#!/bin/sh\nset -e\ngit apply "$(dirname "$0")/solution.patch"\n',
+        "tests/Dockerfile": f"FROM {image}\nCOPY . /tests\n",
+        "tests/docker-compose.yaml": _VERIFIER_COMPOSE,
+        "tests/test.sh": "#!/bin/sh\nexec python /tests/score.py\n",
+        "tests/score.py": SCORER.read_text(),
         "tests/tests.patch": patches["tests"],
         "tests/expected.json": json.dumps(expected, indent=1) + "\n",
     }
+
+
+def task_images() -> None:
+    """Build every exported task's image. Docker's cache makes an unchanged one quick, and a
+    changed task stage reaches every image."""
+    for folder in sorted(TASKS.iterdir()):
+        task = tomllib.loads((folder / "task.toml").read_text())
+        base = task["metadata"]["base_commit"]
+        _docker_build(
+            "--target=task",
+            f"--build-arg=LOCK_AT={base}",
+            f"--build-arg=BASE_COMMIT={base}",
+            f"--tag={task['environment']['docker_image']}",
+        )
 
 
 def export() -> None:
@@ -360,6 +423,8 @@ def export() -> None:
             path = TASKS / f"openai-agents-python-{c.pr}" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
+            if path.suffix == ".sh":
+                path.chmod(0o755)
         written += 1
     print(f"{written} of {len(accepted)} accepted PRs written to {TASKS}")
 
@@ -371,11 +436,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     building.add_argument("--limit", type=int)
     building.add_argument("--jobs", type=int, default=5)
     commands.add_parser("export")
+    commands.add_parser("images")
     args = parser.parse_args(argv)
     if args.command == "build":
         build(args.limit, args.jobs)
-    else:
+    elif args.command == "export":
         export()
+    else:
+        task_images()
 
 
 if __name__ == "__main__":

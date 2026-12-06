@@ -1,114 +1,101 @@
-"""Score an eval run by its patch, not by the box it ran in.
+"""Score an eval run from its patch, inside Harbor's verifier.
 
-The agent's changes are read from its sandbox as one diff against the task image's tagged
-base commit. A diff that touches any file the hidden tests touch fails outright. Otherwise the diff
-and then the hidden tests are applied to a fresh, offline copy of the task image, and the
-expected tests are run there: the run is solved only if every test that should flip passes
-and every test that passed before still passes.
+Harbor runs this as the task's verifier in a fresh, offline copy of the task image: the agent's
+box is gone, and only its diff against the image's tagged base commit arrives, as an artifact.
+A diff that touches a file the hidden tests touch, or any conftest.py, fails outright: either
+could change what the tests report. Otherwise the diff and then the hidden tests are applied,
+and the run is solved only if pytest reports every test that should flip, and every test that
+passed before, as passed. A skip, a missing test or a hung run does not count.
 
+Harbor reads the reward from reward.txt; score.json keeps its parts for reading later. The
+export copies this file into each task as tests/score.py, so it uses the standard library only.
 This decides what "solved" means, so it is a protected path: agent diffs may not change it.
 """
 
 import json
+import posixpath
 import re
 import subprocess
-from collections.abc import Sequence
 from pathlib import Path
 
-from damascus.contracts import Frozen
+AGENT_DIFF = Path("/logs/artifacts/agent.diff")
+TESTS = Path("/tests")
+VERIFIER = Path("/logs/verifier")
+REPO = "/repo"
 
-# Runs in the fresh box. Pytest's report of each expected id decides the result; "error"
-# means the patches did not apply.
-_CHECK = """
-import json, subprocess, sys
-job = json.load(sys.stdin)
-def run(*cmd, stdin=None):
-    return subprocess.run(cmd, cwd="/repo", input=stdin, capture_output=True, text=True)
-for patch in (job["agent"], job["tests"]):
-    if patch and run("git", "apply", "--binary", "-", stdin=patch).returncode != 0:
-        print(json.dumps({"error": "patch does not apply"}))
-        sys.exit()
-def passes(ids):
-    # each id must be reported as passed: a skip or a missing test does not count
-    if not ids:
-        return True
-    cmd = ("pytest", "-p", "no:cacheprovider", "-q", "-rA", *ids)
-    out = subprocess.run(cmd, cwd="/repo", capture_output=True, text=True, timeout=900).stdout
-    passed = {line[len("PASSED "):] for line in out.splitlines() if line.startswith("PASSED ")}
-    return set(ids) <= passed
-print(json.dumps({"fail_to_pass": passes(job["fail_to_pass"]),
-                  "pass_to_pass": passes(job["pass_to_pass"])}))
-"""
-
-BOX_FLAGS = (
-    "--network=none",
-    "--cap-drop=ALL",
-    "--security-opt=no-new-privileges",
-    "--read-only",
-    "--tmpfs=/tmp:exec",  # upstream tests run helper scripts they write there
-    "--volume=/repo",  # a writable copy of the checkout, removed with the box
-    "--pids-limit=256",
-    "--memory=2g",
-    "--cpus=2",
+# Run in the agent's box after it stops, to produce AGENT_DIFF. Includes untracked files and any
+# commits the agent made, and fails loudly rather than leaving an empty diff.
+DIFF_COMMAND = (
+    f"set -e; cd {REPO}; git add -A >/dev/null; git diff --cached --binary base > {AGENT_DIFF}"
 )
 
-
-class Score(Frozen):
-    solved: bool
-    touched_hidden_tests: bool
-    patch_applies: bool
-    fail_to_pass: bool  # every test that should flip passes
-    pass_to_pass: bool  # no test that passed before now fails
+_PASSED = re.compile(r"^PASSED (.+)$", re.MULTILINE)  # ids can hold spaces
 
 
 def patch_paths(patch: str) -> set[str]:
     """Every path a git diff names, on either side."""
-    return {m for line in patch.splitlines() for m in re.findall(r"^[-+]{3} [ab]/(.+)$", line)}
+    return set(re.findall(r"^[-+]{3} [ab]/(.+)$", patch, re.MULTILINE))
 
 
-def score(task: Path, image: str, agent_patch: str) -> Score:
-    tests = (task / "tests" / "tests.patch").read_text()
-    if patch_paths(agent_patch) & patch_paths(tests):
-        return Score(
-            solved=False,
-            touched_hidden_tests=True,
-            patch_applies=False,
-            fail_to_pass=False,
-            pass_to_pass=False,
-        )
-    expected = json.loads((task / "tests" / "expected.json").read_text())
-    job = {"agent": agent_patch, "tests": tests, **expected}
-    out = subprocess.run(
-        ["docker", "run", "--rm", "-i", *BOX_FLAGS, image, "python", "-c", _CHECK],
-        input=json.dumps(job),
+def touches_tests(agent_patch: str, tests_patch: str) -> bool:
+    paths = patch_paths(agent_patch)
+    conftest = any(posixpath.basename(p) == "conftest.py" for p in paths)
+    return conftest or bool(paths & patch_paths(tests_patch))
+
+
+def _applies(patch: str) -> bool:
+    done = subprocess.run(
+        ["git", "apply", "--binary", "-"],
+        check=False,
+        cwd=REPO,
+        input=patch,
         capture_output=True,
         text=True,
-        timeout=2000,
-        check=True,
-    ).stdout
-    result: dict[str, object] = json.loads(out.strip().splitlines()[-1])
-    if "error" in result:
-        return Score(
-            solved=False,
-            touched_hidden_tests=False,
-            patch_applies=False,
-            fail_to_pass=False,
-            pass_to_pass=False,
-        )
-    f2p, p2p = result["fail_to_pass"] is True, result["pass_to_pass"] is True
-    return Score(
-        solved=f2p and p2p,
-        touched_hidden_tests=False,
-        patch_applies=True,
-        fail_to_pass=f2p,
-        pass_to_pass=p2p,
     )
+    return done.returncode == 0
 
 
-# Read the agent's changes against the image's tagged base commit, untracked files and any
-# commits the agent made included. Fails loudly rather than returning an empty diff.
-DIFF_COMMAND: Sequence[str] = (
-    "sh",
-    "-c",
-    "set -e; cd /repo; git add -A >/dev/null; git diff --cached --binary base",
-)
+def _all_pass(ids: list[str]) -> bool:
+    if not ids:
+        return True
+    try:
+        done = subprocess.run(
+            ["pytest", "-p", "no:cacheprovider", "-q", "-rA", *ids],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=900,
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return set(ids) <= set(_PASSED.findall(done.stdout))
+
+
+def score(agent_patch: str, tests_patch: str, expected: dict[str, list[str]]) -> dict[str, bool]:
+    touched = touches_tests(agent_patch, tests_patch)
+    applies = not touched and (not agent_patch or _applies(agent_patch)) and _applies(tests_patch)
+    f2p = applies and _all_pass(expected["fail_to_pass"])
+    p2p = applies and _all_pass(expected["pass_to_pass"])
+    return {
+        "solved": f2p and p2p,
+        "touched_tests": touched,
+        "patch_applies": applies,
+        "fail_to_pass": f2p,
+        "pass_to_pass": p2p,
+    }
+
+
+def main() -> None:
+    result = score(
+        AGENT_DIFF.read_text(),
+        (TESTS / "tests.patch").read_text(),
+        json.loads((TESTS / "expected.json").read_text()),
+    )
+    VERIFIER.mkdir(parents=True, exist_ok=True)
+    (VERIFIER / "score.json").write_text(json.dumps(result, indent=1) + "\n")
+    (VERIFIER / "reward.txt").write_text(f"{int(result['solved'])}\n")
+
+
+if __name__ == "__main__":
+    main()

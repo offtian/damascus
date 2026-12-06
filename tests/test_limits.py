@@ -84,7 +84,7 @@ def test_local_box_still_runs_after_the_hosted_budget_is_spent(fakes: Fakes) -> 
 def test_month_spend_sums_the_days_of_this_month(monkeypatch: pytest.MonkeyPatch) -> None:
     asked: list[str] = []
 
-    def admin(path: str, body: object, url: str) -> Any:
+    def admin(path: str, body: object) -> Any:
         asked.append(path)
         return json.loads('[{"date": "2026-12-05", "spend": 0.08}, {"date": "x", "spend": 1.5}]')
 

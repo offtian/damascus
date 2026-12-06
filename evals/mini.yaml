@@ -1,0 +1,4 @@
+# Layered over mini-swe-agent's own defaults. Runs end by step count, not tokens, so the
+# memory arm's longer prompt does not cost it steps.
+agent:
+  step_limit: 100

@@ -44,11 +44,11 @@ RUN mkdir /repo && git -C /seed archive "$BASE_COMMIT" | tar -x -C /repo
 FROM python:3.13-slim AS task
 RUN apt-get update && apt-get install -y --no-install-recommends git make procps \
     && rm -rf /var/lib/apt/lists/* && useradd --create-home box
-# mini-swe-agent at the version inspect_swe pins, in its own environment, so the sandbox
-# needs no network to install it. Releases newer than a week before this was added are ignored.
+# mini-swe-agent in its own environment, so a box needs no network to install it. Harbor runs
+# it as `mini-swe-agent`. Releases newer than a week before this was added are ignored.
 RUN pip install --no-cache-dir uv==0.11.26 && uv venv -q /opt/mini \
     && VIRTUAL_ENV=/opt/mini uv pip install -q --exclude-newer 2026-11-28 mini-swe-agent==2.2.3 litellm==1.111.0 \
-    && ln -s /opt/mini/bin/mini /usr/local/bin/mini
+    && ln -s /opt/mini/bin/mini-swe-agent /usr/local/bin/mini-swe-agent
 COPY --from=seed /opt/venv /opt/venv
 COPY --from=seed-checkout --chown=box /repo /repo
 ENV PATH=/opt/venv/bin:$PATH PYTHONPATH=/repo/src
@@ -82,13 +82,11 @@ RUN --mount=type=secret,id=github_token \
     fi; \
     git init -q /repo && git -C /repo fetch -q --depth 1 "https://github.com/$REPO" "$COMMIT" \
     && git -C /repo checkout -q FETCH_HEAD && test "$(git -C /repo rev-parse HEAD)" = "$COMMIT" \
-    && git -C /repo tag base && chown -R box:box /repo
+    && git -C /repo tag base && mkdir /opt/venv /opt/baseline \
+    && chown -R box:box /repo /opt/venv /opt/baseline
 USER box
 WORKDIR /repo
 ENV PATH=/opt/venv/bin:$PATH UV_PROJECT_ENVIRONMENT=/opt/venv UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
-USER root
-RUN mkdir /opt/venv /opt/baseline && chown box:box /opt/venv /opt/baseline
-USER box
 # pyright fetches Node on first use; a wheel gives it a pinned one (a week-old cutoff) instead.
 RUN uv sync -q --frozen && uv pip install -q --python /opt/venv/bin/python --exclude-newer 2026-11-28 nodejs-wheel-binaries
 ENV PYRIGHT_PYTHON_GLOBAL_NODE=1

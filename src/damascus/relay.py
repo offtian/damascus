@@ -111,7 +111,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length") or 0)
-        if length > MAX_BODY:
+        if not 0 <= length <= MAX_BODY:  # a negative length would read until the box hangs up
             return self._refuse(413, "body too large")
         body = self.rfile.read(length)
         path = self.path.split("?", 1)[0]
@@ -128,6 +128,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             conn.request("POST", path, body, headers)
             reply = conn.getresponse()
+        except OSError as error:
+            conn.close()
+            return self._refuse(502, f"upstream: {type(error).__name__}")
+        try:
             self.send_response(reply.status)
             for name in ("Content-Type", "Content-Length"):
                 if value := reply.getheader(name):
@@ -136,8 +140,8 @@ class Handler(BaseHTTPRequestHandler):
             while chunk := reply.read1(65536):  # passes streamed replies through as they come
                 self.wfile.write(chunk)
                 self.wfile.flush()
-        except OSError as error:
-            self._refuse(502, f"upstream: {type(error).__name__}")
+        except OSError:
+            pass  # the reply has started, so no error reply can follow it
         finally:
             conn.close()
 
@@ -147,10 +151,13 @@ class Handler(BaseHTTPRequestHandler):
     do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = do_GET
 
 
-def _admin(path: str, body: dict[str, object] | None, admin: str) -> Any:
+ADMIN = "http://127.0.0.1:4000"  # LiteLLM's own port, reachable from the Mac only
+
+
+def _admin(path: str, body: dict[str, object] | None) -> Any:
     """POST `body` to LiteLLM's admin port, or GET when `body` is None."""
     request = urllib.request.Request(
-        f"{admin}{path}",
+        f"{ADMIN}{path}",
         data=None if body is None else json.dumps(body).encode(),
         headers={
             "Authorization": f"Bearer {os.environ['LITELLM_MASTER_KEY']}",
@@ -166,7 +173,6 @@ def mint_key(
     budget_usd: float,
     models: Sequence[str],
     alias: str | None = None,
-    admin: str = "http://127.0.0.1:4000",
 ) -> str:
     """A key for `models` only, which expires after `seconds` and stops at `budget_usd` spent.
 
@@ -180,23 +186,23 @@ def mint_key(
     }
     if alias:
         body["key_alias"] = alias
-    return cast(str, _admin("/key/generate", body, admin)["key"])
+    return cast(str, _admin("/key/generate", body)["key"])
 
 
-def month_spend(today: date | None = None, admin: str = "http://127.0.0.1:4000") -> float:
+def month_spend(today: date | None = None) -> float:
     """Dollars the relay has billed since the first of this month, across all keys.
 
     Read from LiteLLM's spend log, which outlives a deleted key.
     """
     today = today or date.today()
     query = f"start_date={today.replace(day=1)}&end_date={today + timedelta(days=1)}"
-    days = _admin(f"/global/spend/logs?{query}", None, admin)
+    days = _admin(f"/global/spend/logs?{query}", None)
     return float(sum(day["spend"] for day in days))
 
 
-def revoke_key(alias: str, admin: str = "http://127.0.0.1:4000") -> None:
+def revoke_key(alias: str) -> None:
     try:
-        _admin("/key/delete", {"key_aliases": [alias]}, admin)
+        _admin("/key/delete", {"key_aliases": [alias]})
     except urllib.error.HTTPError as error:
         if error.code != 404:  # already gone
             raise

@@ -23,6 +23,8 @@ scripts/mlflow.sh                          # local trace viewer on http://127.0.
 scripts/relay.sh up                        # the relay boxes call models through; secrets in ~/.config/damascus/relay.env
 spikes/box.sh <image> <command>            # needs the relay; any box run loads its spans while mlflow.sh is up
 just trace qwen3.6:latest 1                # shortcut for a traced spike run
+scripts/eval.sh [--memory] --n-tasks 3     # eval set through Harbor; needs the relay
+scripts/harbor.sh view data/jobs           # Harbor's viewer for those runs
 ```
 
 `tests/test_orchestrator.py` starts a local Temporal dev server, using the `temporal` CLI if it is on the PATH (`brew install temporal`) and downloading one otherwise. pytest imports from `src` through `pythonpath` in `pyproject.toml`. If `import damascus` fails outside pytest, macOS has marked the editable install's `.pth` file hidden, which Python 3.13 skips; `chflags -R nohidden .venv` clears it. A checkout inside an iCloud-synced folder is the suspected cause, and `UV_PROJECT_ENVIRONMENT` can place the virtualenv elsewhere.
@@ -48,7 +50,7 @@ Everything runs on one Mac (M3 Max, 64 GB) with no hosting cost; the only spend 
 - **Agent loop**: OpenAI Agents SDK on the Responses path inside each box, so local open-weights and hosted models share one code path.
 - **`gate()`**: a deterministic, total mapping from verdict enums and the results of tests it runs itself in a fresh offline box to PASS / SEND_BACK / ABORT. It never reads worker prose, and GitHub Actions status is informational only.
 - **Memory loop**: capture via a custom `TracingProcessor` into an append-only Postgres event log (secret scan at the writer), extract candidate learnings at ticket end, guard and gate them, group them into versioned memory releases, and package only TRUSTED and HUMAN learnings into the next `WorkPackage`.
-- **Evals**: tasks mined from `openai/openai-agents-python`, run through Inspect AI against baseline agents; a memory release is promoted only by the paired rule in Plan 4 step 3.1.
+- **Evals**: tasks mined from `openai/openai-agents-python`, run through Harbor against baseline agents; a memory release is promoted only by the paired rule in Plan 4 step 3.1.
 
 ## Rules that constrain code here
 

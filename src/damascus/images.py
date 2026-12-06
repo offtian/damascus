@@ -15,12 +15,15 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
-from damascus.evalset import ROOT
-from damascus.scoring import BOX_FLAGS
+from damascus.boxes import HARDENING
 
+ROOT = Path(__file__).resolve().parents[2]
 LOGS = ROOT / "data" / "builds"
-_PASSED = re.compile(r"^PASSED (\S+)", re.MULTILINE)
+# no network, and a writable copy of the checkout that goes with the box
+_OFFLINE = ("--network=none", "--volume=/repo", *HARDENING)
+_PASSED = re.compile(r"^PASSED (.+)$", re.MULTILINE)  # ids can hold spaces
 
 
 def image_name(repo: str, commit: str) -> str:
@@ -48,7 +51,7 @@ def build(repo: str, commit: str, token: str | None = None) -> str:
     log = LOGS / f"{image.replace(':', '-')}.log"
     log.write_text(done.stdout + done.stderr)
     if done.returncode != 0:
-        raise subprocess.CalledProcessError(done.returncode, "docker build", stderr=str(log))
+        raise RuntimeError(f"docker build failed; log: {log}")
     return image
 
 
@@ -69,7 +72,7 @@ def offline_passed(image: str) -> frozenset[str]:
 
 def _run(image: str, *argv: str, check: bool = True) -> str:
     return subprocess.run(
-        ["docker", "run", "--rm", "--user=box", *BOX_FLAGS, image, *argv],
+        ["docker", "run", "--rm", *_OFFLINE, image, *argv],
         capture_output=True,
         text=True,
         check=check,
