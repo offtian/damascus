@@ -8,6 +8,18 @@ resolution-markers = [
     "python_full_version < '3.14'",
 ]
 
+[options]
+
+[options.exclude-newer-package]
+mmh3 = "2026-11-28T00:00:00Z"
+zstandard = "2026-11-28T00:00:00Z"
+fastapi = "2026-11-28T00:00:00Z"
+jsonpath-ng = "2026-11-28T00:00:00Z"
+regex = "2026-11-28T00:00:00Z"
+soupsieve = "2026-11-28T00:00:00Z"
+aiohappyeyeballs = "2026-11-28T00:00:00Z"
+linkify-it-py = "2026-11-28T00:00:00Z"
+
 [[package]]
 name = "annotated-types"
 version = "0.8.0"
