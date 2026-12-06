@@ -117,10 +117,15 @@ $$;
 create trigger transition_moves_status after insert on learning_transitions
   for each row execute function apply_transition();
 
+-- Row triggers do not fire on TRUNCATE, so each table has a statement trigger for it as well.
 create trigger transitions_append_only before update or delete on learning_transitions
   for each row execute function refuse_change();
+create trigger transitions_not_emptied before truncate on learning_transitions
+  for each statement execute function refuse_change();
 create trigger injections_append_only before update or delete on injections
   for each row execute function refuse_change();
+create trigger injections_not_emptied before truncate on injections
+  for each statement execute function refuse_change();
 
 -- The only thing recall reads.
 create view recallable_learnings as

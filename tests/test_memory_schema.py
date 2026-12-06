@@ -159,3 +159,10 @@ def test_what_was_injected_cannot_be_rewritten(conn: Conn) -> None:
     )
     with pytest.raises(psycopg.Error, match="append-only"):
         conn.execute("update injections set arm = 'holdout'")
+
+
+def test_the_append_only_tables_cannot_be_emptied(conn: Conn) -> None:
+    with pytest.raises(psycopg.Error, match="append-only"):
+        conn.execute("truncate learning_transitions")
+    with pytest.raises(psycopg.Error, match="append-only"):
+        conn.execute("truncate injections")
