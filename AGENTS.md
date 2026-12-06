@@ -61,3 +61,15 @@ Everything runs on one Mac (M3 Max, 64 GB) with no hosting cost; the only spend 
 - **Dependencies**: add each one when its step starts. Pin LiteLLM by image digest, and adopt any dependency release only after it is a week old (two malicious LiteLLM releases in 2026); do not use the Temporal integration for the Agents SDK.
 - **MKG**: the neo4j-labs meta-knowledge-graph repo has no licence. Reimplement from its published design; copy no code.
 - **Personal project**: no firm code or notes in the repo.
+
+## Merging
+
+Merging is the user's by default. An agent may merge a pull request only when every condition below holds; otherwise it leaves the PR for the user.
+
+- Every changed file is under `thoughts/`. Nothing in `docs/`, `src/`, `tests/`, `spikes/`, `scripts/`, `.github/`, `AGENTS.md` or `CLAUDE.md`, and no protected path.
+- The diff does not add, remove or change a gate marker (`[APPROVED]`, `[NEEDS APPROVAL]`, `[AUTONOMOUS]`, `[TBC]`) in any plan.
+- The base branch is not `main`.
+- Every required check has passed (`gh pr checks` shows none failing or pending) and the PR has no unresolved review comments.
+- The merge is a plain merge commit from `gh pr merge --merge`: no `--admin`, no bypass of branch protection, no force-push.
+
+An agent that runs under a rule against merging, such as a background job, still does not merge; this section only records what the user allows.
