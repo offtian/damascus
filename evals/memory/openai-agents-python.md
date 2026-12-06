@@ -1,17 +1,13 @@
-Memory notes for fixing issues in openai/openai-agents-python, drawn only from PRs merged before 2026-07-01.
+Memory notes for fixing issues in openai/openai-agents-python, drawn only from PRs merged before 2026-07-01. Paths and helper names are as of that date; confirm each exists in your checkout before relying on it, and follow what the checkout has if they differ.
 
 ## Writing tests
 
 - Tests never call real models: an autouse conftest fixture fails `get_response`/`stream_response`. Drive runs with `FakeModel` from `tests/fake_model.py` (`set_next_output`, `add_multiple_turn_outputs`, pass an exception to simulate a failure) and the builders in `tests/test_responses.py` (`get_text_message`, `get_function_tool_call`, `get_handoff_tool_call`, `get_final_output_message`). (#3111, #3132, #2688)
 - To test a model class directly, mark the test `@pytest.mark.allow_call_model_methods` and pass a dummy client with `chat.completions.create` and `base_url`. (#3298, #3312)
 - Shared helpers live in `tests/utils/`: `factories.py`, `hitl.py` for approval scenarios, `simple_session.py`. (#3111, #3132)
-- Make concurrency tests deterministic with `asyncio.Event`: the slow task sets `started`, the failing task awaits it before raising, then assert the sibling saw `CancelledError` and did not complete. No sleeps; reviewers reject racy tests. (#3187, #3239)
-- Reviewers ask for `pytest.mark.parametrize` with `pytest.param(..., id=...)` instead of copied test bodies. (#3077, #3166, #3657)
 - Check spans with `SPAN_PROCESSOR_TESTING.get_ordered_spans(including_empty=True)` and `span.export()`; check logs with `caplog.at_level(logging.WARNING, logger="openai.agents")`. (#3111, #3312)
 - For no-mutation fixes, deepcopy the input, call, then assert it equals the copy and the stored value `is not` the input. (#3382, #3201)
 - Import optional extras (modal, e2b, daytona, mongodb) lazily inside tests, not at module top, or collection fails without the extra. (#2984)
-- The regression test must reproduce the reported path, e.g. the multi-turn conversion, and cover streaming and non-streaming. (#3506, #3298)
-- For a missing export, add it to `src/agents/__init__.py` and an import test like `tests/test_exception_exports.py`. (#3210, #3490)
 
 ## Where things live in `src/agents/`
 
@@ -38,7 +34,7 @@ Memory notes for fixing issues in openai/openai-agents-python, drawn only from P
 - Never swallow the caller's `CancelledError`; recover partial results only when the inner task is done, not cancelled, and has no exception. (#2714, #2762)
 - Retries: fallback attempts count against `max_retry_attempts`; retry an `ExceptionGroup` only if every nested error is transient; re-raise cancellation. (#2703)
 - Do not share an `asyncio.Lock` across event loops; use `threading.Lock` for process-wide registries. Track objects by reference, not `id()` integers, which get reused. (#2725, #2902, #3621)
-- Respect `_debug.DONT_LOG_TOOL_DATA` and `RunConfig(trace_include_sensitive_data=False)` in errors, logs and spans; raise the redacted error outside the `except` block. (#3485, #3111, #3088, #3687)
+- Respect `_debug.DONT_LOG_TOOL_DATA` and `RunConfig(trace_include_sensitive_data=False)` in errors, logs and spans; raise the redacted error outside the `except` block. (#3485, #3111, #3088)
 - Reject non-object JSON tool input with `ModelBehaviorError` ("expected a JSON object"). (#3166, #3135)
 - Skip the `needs_approval` checker when the approval status is already resolved, in planning and at execution time. (#3229, #3259)
 - Session backends: make writes atomic, skip corrupt items on pop, preserve `created_at`, and restore full history (not the `limit` window) when a replacement fails. (#3349, #3247, #3305, #3202, #3117)
