@@ -13,6 +13,7 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-common>=1.45.2",
     "opentelemetry-sdk>=1.45.2",
     "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
     "temporalio>=1.37.0",
 ]
 
