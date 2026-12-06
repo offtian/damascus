@@ -6,6 +6,7 @@ except gate() is an activity, so a finished one is not run again after an orches
 """
 
 import asyncio
+import json
 import os
 import posixpath
 import subprocess
@@ -95,6 +96,8 @@ class TicketOutcome(StrEnum):
 
 DEV_MODEL = "qwen3.6:latest"  # the approved local model
 WORKER = ("/opt/agent/bin/python", "-P", "-m", "damascus.worker")
+GATE = ("/opt/agent/bin/python", "-P", "-m", "damascus.gatebox")
+GATE_SECONDS = MAX_BOX_MINUTES * 60
 BOX_GRACE = 300  # seconds the box outlives the worker's own deadline
 SLOT_WAIT = 30  # seconds between asks for a free local-model slot
 
@@ -104,6 +107,23 @@ def _docker(*args: str, timeout: float) -> str:
         ["docker", *args], capture_output=True, text=True, check=False, timeout=timeout
     )
     return done.stdout + done.stderr
+
+
+def _gate_box(name: str, image: str, request: str) -> int:
+    """Exit status of a gate box: no network, no relay key, the same hardening as every box."""
+    argv = ["docker", "run", "--rm", "-i", f"--name={name}", "--network=none", *boxes.HARDENING]
+    try:
+        done = subprocess.run(
+            [*argv, image, *GATE],
+            input=request,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=GATE_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return -1
+    return done.returncode
 
 
 def box_result(log: str) -> BoxResult:
@@ -158,7 +178,25 @@ async def run_review_box(ticket: Ticket, result: BoxResult, image: str) -> Verdi
 
 @activity.defn
 async def run_gate_tests(ticket: Ticket, result: BoxResult, image: str) -> TestOutcome:
-    raise NotImplementedError
+    """Run the repository's own tests on the patch in a fresh box with no network.
+
+    The box answers with its exit status (see gatebox), so nothing the agent's code prints can
+    change the outcome. A box that did not answer, or answered anything else, is ERROR.
+    """
+    name = f"gate-{ticket.ticket_id}-r{ticket.spec_revision}-a{activity.info().attempt}"
+    request = json.dumps(
+        {
+            "base_commit": ticket.base_commit,
+            "patch": result.patch,
+            "test_patch": result.test_patch,
+            "acceptance_tests": list(ticket.acceptance_tests),
+        }
+    )
+    try:
+        status = await asyncio.to_thread(_gate_box, name, image, request)
+    finally:
+        await asyncio.to_thread(_docker, "rm", "-f", name, timeout=60)
+    return {0: TestOutcome.PASS, 10: TestOutcome.FAIL}.get(status, TestOutcome.ERROR)
 
 
 @activity.defn
