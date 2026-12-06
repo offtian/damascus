@@ -38,18 +38,10 @@ from agents import (
 )
 from openai import AsyncOpenAI
 
-from damascus import worker
+from damascus import settings, worker
 from damascus.worker import BudgetHooks, BudgetSpent, RetryLostCalls, git, resolve
 
-RELAY = worker.RELAY
-SOURCE = worker.SOURCE
-WORK = Path("/work/review")
-NUDGES = 2  # extra rounds when the model answers in prose instead of submitting
 REMINDER = "Call submit_review now with your verdict and reasons."
-MAX_TURNS = 20
-MAX_TOKENS = 150_000
-SECONDS = 15 * 60
-MAX_REQUEST = 120_000  # characters; one argument is limited to 128 KiB
 
 type Verdict = Literal["APPROVE", "SEND_BACK", "ABORT"]
 
@@ -71,7 +63,7 @@ Do not answer in prose. Finish by calling submit_review."""
 def encode(request: dict[str, Any]) -> str:
     """The argument a reviewer box is started with."""
     packed = base64.b64encode(zlib.compress(json.dumps(request).encode())).decode()
-    if len(packed) > MAX_REQUEST:
+    if len(packed) > settings.REVIEW_REQUEST_CHARS:
         raise ValueError("the patch is too large to review")
     return packed
 
@@ -120,7 +112,11 @@ async def apply_patches(request: dict[str, Any], source: Path, repo: Path) -> No
 
 
 async def review(
-    request: dict[str, Any], model: Model, *, source: Path = SOURCE, repo: Path = WORK
+    request: dict[str, Any],
+    model: Model,
+    *,
+    source: Path = settings.SOURCE_REPO,
+    repo: Path = settings.REVIEW_REPO,
 ) -> dict[str, str]:
     """The reviewer's verdict and reasons; raises if it never submitted one."""
     await apply_patches(request, source, repo)
@@ -141,7 +137,7 @@ async def review(
     async def search(pattern: str) -> str:
         """Search the patched repository's files for a regular expression."""
         _, out = await worker.run(["git", "grep", "-n", "-E", "-e", pattern], repo, 60)
-        return out[: worker.TAIL]
+        return out[: settings.TOOL_OUTPUT_CHARS]
 
     @function_tool
     def submit_review(verdict: Verdict, reasons: str) -> str:
@@ -154,15 +150,17 @@ async def review(
         instructions=INSTRUCTIONS,
         tools=[read_file, list_files, search, submit_review],
         model=RetryLostCalls(model),
-        hooks=BudgetHooks(MAX_TOKENS),
-        model_settings=ModelSettings(max_tokens=worker.MAX_OUTPUT, temperature=worker.TEMPERATURE),
+        hooks=BudgetHooks(settings.REVIEW_MAX_TOKENS),
+        model_settings=ModelSettings(
+            max_tokens=settings.MAX_REPLY_TOKENS, temperature=settings.TEMPERATURE
+        ),
         tool_use_behavior={"stop_at_tool_names": ["submit_review"]},
     )
-    async with asyncio.timeout(SECONDS):
+    async with asyncio.timeout(settings.REVIEW_SECONDS):
         try:
             history: str | list[Any] = prompt_of(request)
-            for _ in range(1 + NUDGES):
-                result = await Runner.run(agent, history, max_turns=MAX_TURNS)
+            for _ in range(1 + settings.REVIEW_REMINDERS):
+                result = await Runner.run(agent, history, max_turns=settings.REVIEW_MAX_TURNS)
                 if submitted:
                     break
                 # The model answered in prose; remind it how to finish.
@@ -179,7 +177,9 @@ async def main(argv: Sequence[str]) -> None:
 
     model_name, packed = argv
     tracer = tracing.start_tracing()
-    client = AsyncOpenAI(base_url=RELAY, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600)
+    client = AsyncOpenAI(
+        base_url=settings.RELAY_URL, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600
+    )
     request = decode(packed)
     with tracing.traced_run(tracer, "reviewer", prompt_of(request)) as span:
         model = OpenAIResponsesModel(model=model_name, openai_client=client)
@@ -189,5 +189,5 @@ async def main(argv: Sequence[str]) -> None:
 
 
 if __name__ == "__main__":
-    shutil.rmtree(WORK, ignore_errors=True)
+    shutil.rmtree(settings.REVIEW_REPO, ignore_errors=True)
     asyncio.run(main(sys.argv[1:]))

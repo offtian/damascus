@@ -15,7 +15,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Worker
 
-from damascus import boxes, orchestrator, reviewer
+from damascus import boxes, orchestrator, reviewer, settings
 from damascus.contracts import (
     BoxResult,
     BoxStatus,
@@ -306,7 +306,7 @@ class FakeDocker:
         monkeypatch.setattr(boxes, "start", self.start)
         monkeypatch.setattr(boxes, "stop", self.stopped.append)
         monkeypatch.setattr(orchestrator, "_docker", self.docker)
-        monkeypatch.setattr(orchestrator, "SLOT_WAIT", 0)
+        monkeypatch.setattr(settings, "SLOT_WAIT_SECONDS", 0)
 
 
 def run_activity(pkg: WorkPackage) -> BoxResult:
@@ -321,8 +321,8 @@ def test_the_dev_box_runs_the_worker_and_is_always_removed(
     fake.install(monkeypatch)
     assert run_activity(pkg).status is BoxStatus.COMPLETED
     ((name, image, argv, models),) = fake.started
-    assert (image, models) == ("image:1", [orchestrator.DEV_MODEL])
-    assert argv[:4] == list(orchestrator.WORKER) and argv[-1] == pkg.model_dump_json()
+    assert (image, models) == ("image:1", [settings.LOCAL_MODEL])
+    assert argv[:4] == list(settings.WORKER_COMMAND) and argv[-1] == pkg.model_dump_json()
     assert name.endswith("-r1-a1") and fake.stopped == [name]
 
 
@@ -413,7 +413,7 @@ def test_the_review_box_returns_the_verdict_and_hands_over_the_patch(
     fake.install(monkeypatch)
     assert run_review(pkg) is verdict
     ((name, _, argv, _),) = fake.started
-    assert argv[:4] == list(orchestrator.REVIEWER) and fake.stopped == [name]
+    assert argv[:4] == list(settings.REVIEWER_COMMAND) and fake.stopped == [name]
     request = reviewer.decode(argv[-1])
     sent = (request["patch"], request["test_patch"], request["spec"])
     assert sent == ("P", "T", pkg.ticket.spec)

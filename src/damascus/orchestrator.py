@@ -19,7 +19,7 @@ from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
-    from damascus import boxes, images, reviewer
+    from damascus import boxes, images, reviewer, settings
     from damascus.contracts import MAX_BOX_MINUTES, BoxResult, BoxStatus, Ticket, WorkPackage
     from damascus.gate import Decision, TestOutcome, Verdict, gate
 
@@ -94,13 +94,7 @@ class TicketOutcome(StrEnum):
 # and PR branch on activity.info().workflow_id, which is unique per ticket revision.
 
 
-DEV_MODEL = "qwen3.6:latest"  # the approved local model
-WORKER = ("/opt/agent/bin/python", "-P", "-m", "damascus.worker")
-REVIEWER = ("/opt/agent/bin/python", "-P", "-m", "damascus.reviewer")
-GATE = ("/opt/agent/bin/python", "-P", "-m", "damascus.gatebox")
 GATE_SECONDS = MAX_BOX_MINUTES * 60
-BOX_GRACE = 300  # seconds the box outlives the worker's own deadline
-SLOT_WAIT = 30  # seconds between asks for a free local-model slot
 
 
 def _docker(*args: str, timeout: float) -> str:
@@ -115,7 +109,7 @@ def _gate_box(name: str, image: str, request: str) -> int:
     argv = ["docker", "run", "--rm", "-i", f"--name={name}", "--network=none", *boxes.HARDENING]
     try:
         done = subprocess.run(
-            [*argv, image, *GATE],
+            [*argv, image, *settings.GATE_COMMAND],
             input=request,
             capture_output=True,
             text=True,
@@ -141,11 +135,11 @@ async def _run_box(name: str, image: str, argv: list[str], seconds: int) -> str:
         while True:
             try:
                 await asyncio.to_thread(
-                    boxes.start, name, image, argv, [DEV_MODEL], seconds=seconds
+                    boxes.start, name, image, argv, [settings.LOCAL_MODEL], seconds=seconds
                 )
                 break
             except boxes.NoFreeSlot:
-                await asyncio.sleep(SLOT_WAIT)
+                await asyncio.sleep(settings.SLOT_WAIT_SECONDS)
         await asyncio.to_thread(_docker, "wait", name, timeout=seconds + 60)
         return await asyncio.to_thread(_docker, "logs", name, timeout=60)
     finally:
@@ -168,8 +162,15 @@ async def run_dev_box(package: WorkPackage, image: str) -> BoxResult:
     """
     ticket = package.ticket
     name = f"dev-{ticket.ticket_id}-r{ticket.spec_revision}-a{activity.info().attempt}"
-    seconds = min(package.budget.max_minutes * 60 + BOX_GRACE, MAX_BOX_MINUTES * 60)
-    log = await _run_box(name, image, [*WORKER, DEV_MODEL, package.model_dump_json()], seconds)
+    seconds = min(
+        package.budget.max_minutes * 60 + settings.BOX_GRACE_SECONDS, MAX_BOX_MINUTES * 60
+    )
+    log = await _run_box(
+        name,
+        image,
+        [*settings.WORKER_COMMAND, settings.LOCAL_MODEL, package.model_dump_json()],
+        seconds,
+    )
     result = box_result(log)
     if (result.ticket_id, result.spec_revision) != (ticket.ticket_id, ticket.spec_revision):
         raise ValueError("the box returned the result of another ticket")
@@ -193,8 +194,10 @@ async def run_review_box(ticket: Ticket, result: BoxResult, image: str) -> Verdi
         }
     )
     name = f"review-{ticket.ticket_id}-r{ticket.spec_revision}-a{activity.info().attempt}"
-    seconds = reviewer.SECONDS + BOX_GRACE
-    log = await _run_box(name, image, [*REVIEWER, DEV_MODEL, request], seconds)
+    seconds = settings.REVIEW_SECONDS + settings.BOX_GRACE_SECONDS
+    log = await _run_box(
+        name, image, [*settings.REVIEWER_COMMAND, settings.LOCAL_MODEL, request], seconds
+    )
     lines = [line for line in log.splitlines() if line.startswith("REVIEW ")]
     if not lines:
         raise ValueError("the reviewer printed no verdict")
@@ -221,7 +224,10 @@ async def run_gate_tests(ticket: Ticket, result: BoxResult, image: str) -> TestO
         status = await asyncio.to_thread(_gate_box, name, image, request)
     finally:
         await asyncio.to_thread(_docker, "rm", "-f", name, timeout=60)
-    return {0: TestOutcome.PASS, 10: TestOutcome.FAIL}.get(status, TestOutcome.ERROR)
+    return {
+        settings.GATE_ACCEPTED_STATUS: TestOutcome.PASS,
+        settings.GATE_REJECTED_STATUS: TestOutcome.FAIL,
+    }.get(status, TestOutcome.ERROR)
 
 
 @activity.defn
