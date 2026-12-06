@@ -155,7 +155,7 @@ Each finding and question in [blind-spot-audit.md](blind-spot-audit.md), checked
 
 | Item | Where it is reflected | State |
 | --- | --- | --- |
-| H1 core hypothesis tested last | Plan 4 Phase 0; PRD | Done: curated memory file drafted, runner built, run in progress |
+| H1 core hypothesis tested last | Plan 4 Phase 0; PRD | Memory file drafted and mini-swe-agent runner built; the paired run is not done |
 | H2 Gate 1 cannot answer its question | Plan 4 walk-forward split, steps 1.2, 2.2, 3.1 (paired bootstrap, stated MDE); PRD | In plan; not yet run |
 | H3 CI and relay are unfenced exits | Plan 1 steps 2.2, 3.2, 3.4, 3.5; T14 | Relay built and tested; CI lock-down and red-team not yet built |
 | H4 agent edits its own judge | Plan 1 step 2.6 and confirmed decisions; PRD; protected paths in `orchestrator.py` | Partly built: gate, scorer, workflows, conftest. Red-team suite and extractor prompts are listed but the files do not exist yet |
