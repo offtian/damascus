@@ -148,3 +148,35 @@ Each is still undecided unless it says otherwise. The step that gates it is in b
 - **Monthly Modal ceiling**: sets how many boxes and GPU hours the MVP can use; whether to move to the Team plan for its environment budgets.
 - **Secret scanner**: the open source research recommends Betterleaks or gitleaks in offline mode; not confirmed.
 - **Skills consolidation** [step 2.3]: whether consolidated skills go live automatically when a release passes, or only after you activate each one.
+
+## Blind-spot audit: status check (6 Dec 2026)
+
+Each finding and question in [blind-spot-audit.md](blind-spot-audit.md), checked against the current plans and `docs/decisions.md`. All were accepted on 5 Dec (T11); this records where each now lives.
+
+| Item | Where it is reflected | State |
+| --- | --- | --- |
+| H1 core hypothesis tested last | Plan 4 Phase 0; PRD | Done: curated memory file drafted, runner built, run in progress |
+| H2 Gate 1 cannot answer its question | Plan 4 walk-forward split, steps 1.2, 2.2, 3.1 (paired bootstrap, stated MDE); PRD | In plan; not yet run |
+| H3 CI and relay are unfenced exits | Plan 1 steps 2.2, 3.2, 3.4, 3.5; T14 | Relay built and tested; CI lock-down and red-team not yet built |
+| H4 agent edits its own judge | Plan 1 step 2.6 and confirmed decisions; PRD; protected paths in `orchestrator.py` | Partly built: gate, scorer, workflows, conftest. Red-team suite and extractor prompts are listed but the files do not exist yet |
+| H5 eval matrix does not fit one machine | Plan 4 schedule; T12; T16 | Local schedule and turn cap in place |
+| H6 personal or firm | T3; Plan 2 open items | Answered: personal. The contract check is yours |
+| H7 TRUSTED labels the outcome | Plan 3 confirmed decisions and step 3.2 | In plan; not yet built |
+| M1 recorded replay | Plan 4 step 2.4 (spec agent only) | In plan |
+| M2 offline box breaks on own tests | Plan 1 step 2.1; Plan 3 step 2.2 | In plan; box image built |
+| M3 thin human signal | Plan 4 steps 3.2; Plan 3 step 2.3; Plan 2 risks | In plan. The usage rate the POC needs is still not set (Plan 2 open items) |
+| M4 secrets captured before scrubbing | Plan 3 step 2.1 | In plan |
+| Model digests | Plan 4 confirmed decisions, step 2.1 | In plan |
+| Trace viewer | T13 (MLflow, built); Plan 5 step 3.3 | Pulled forward as a local debugging view |
+| `vector(1536)` | Plan 3 note under Phase 3 | In plan |
+| Multi-ticket specs | Plan overview: single-ticket only, revisit at Gate 1 | Added 6 Dec; it had been dropped from the plans |
+| Rebuilding what exists | T10 and the open source picks above | Done |
+
+Answers to the six questions:
+
+1. Personal or firm: personal (T3). The contract check is still yours.
+2. Pre-experiment: yes, Plan 4 Phase 0.
+3. Target repo: keep the Damascus repo, with protected paths (Plan 1 step 2.6).
+4. Memory split: yes, walk-forward; seed-repo learnings come from warming memory on the repo's older history (Plan 4 step 2.2).
+5. CI trust: gate() runs its own tests in a fresh offline box; agent-branch CI gets no secrets (Plan 1 steps 3.2, 3.4).
+6. Eval compute: all local on the Mac, overnight, one seed first (T9, T12). A hosted open-weights endpoint for the eval arms was **not adopted**; Modal is the later option if the schedule becomes the bottleneck. This answer had not been written down before.

@@ -56,6 +56,6 @@ Everything runs on one Mac (M3 Max, 64 GB) with no hosting cost; the only spend 
 - **Typing**: pyright strict, frozen Pydantic models at every boundary, verdicts as closed enums matched exhaustively, Hypothesis property tests on the orchestrator and `gate()`.
 - **Trust boundaries are requirements**, not conventions: no GitHub token or provider key inside a box, no network from a box except the relay, no string input reaching `gate()`.
 - **No plan or ticket references in code**: docstrings, comments, error messages, test names, commit messages and PR text describe what the code does and why. They never cite a plan, phase or step number ("Plan 1 step 1.1", "Phase 2") or a ticket id; those belong in `docs/`, `thoughts/` and the tracker. Branch names may carry them, as may Git's own merge subjects that repeat a branch name. `Ticket` as a type in the domain model is fine.
-- **Dependencies**: add each one when its step starts. Pin LiteLLM by image digest and adopt releases only after a week (two malicious releases in 2026); do not use the Temporal integration for the Agents SDK.
+- **Dependencies**: add each one when its step starts. Pin LiteLLM by image digest, and adopt any dependency release only after it is a week old (two malicious LiteLLM releases in 2026); do not use the Temporal integration for the Agents SDK.
 - **MKG**: the neo4j-labs meta-knowledge-graph repo has no licence. Reimplement from its published design; copy no code.
 - **Personal project**: no firm code or notes in the repo.

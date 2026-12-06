@@ -22,7 +22,7 @@ Plan 1 Phase 1 (contracts and spikes). Each step's gate and answer are in [Plan 
 
 ## How to use these plans
 
-The design plan is split into five staged plans, one per workstream. Plans 1 to 4 together reach **POC Gate 1**: a coding agent you talk to in Slack that opens PRs against Damascus's own repo, plus evidence on whether the memory loop and the open-weights model earn their keep. Plan 5 only starts after Gate 1 passes. A production plan gets written after the MVP, not now.
+The design plan is split into five staged plans, one per workstream. Plans 1 to 4 together reach **POC Gate 1**: a coding agent you talk to in Slack that opens PRs against Damascus's own repo, plus evidence on whether the memory loop and the open-weights model earn their keep. Plan 5 only starts after Gate 1 passes. A production plan gets written after the MVP, not now. The POC handles single-ticket specs only; stacked multi-ticket specs are revisited at Gate 1.
 
 Every step carries a gate. **\[NEEDS APPROVAL\]** means work pauses until you answer the question written on it. **\[APPROVED\]** means you have answered it, and the answer is written in its place. **\[AUTONOMOUS\]** means it follows from decisions already logged. **\[TBC\]** marks information nobody has confirmed yet; the plan does not assume it.
 

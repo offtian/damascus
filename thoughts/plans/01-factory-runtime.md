@@ -20,7 +20,7 @@ Build the factory that turns an approved spec into a reviewed pull request witho
 - **Baseline agents:** mini-swe-agent and OpenHands CLI both run with only the relay reachable (spike 1.3b).
 - **Protected paths:** gate(), the decision table, graders, red-team suite, CI workflows, root conftest and extractor prompts. The orchestrator refuses any agent diff that touches them, and gate() runs their tests from the base branch.
 - **gate() trusts its own test run, not GitHub Actions.** Tests run in a fresh offline gate box; Actions on agent branches get no secrets and a read-only token.
-- **Orchestrator runs on Temporal:** one workflow per ticket, each box an activity, signals for waits such as your merge; the local dev server is one binary. The Temporal integration for the Agents SDK is skipped for now because it pins an older SDK version. DBOS is the lighter fallback.
+- **Orchestrator runs on Temporal:** one workflow per ticket revision (T19), each box an activity, signals for waits such as your merge; the local dev server is one binary. The Temporal integration for the Agents SDK is skipped for now because it pins an older SDK version. DBOS is the lighter fallback.
 - **Relay is hardened LiteLLM.** Two malicious LiteLLM releases in 2026 mean digest pinning, signature checks and a one-week adoption lag (step 2.2 and its note).
 
 ## Open items
