@@ -331,6 +331,95 @@ def test_a_module_in_src_cannot_take_the_name_of_the_gates_plugin_or_of_pytest(
     assert accepted(src_source, diff(src_source, files)) is False
 
 
+# Python and pytest also find code through metadata and bytecode that sit on the path: a plugin
+# registered by an entry point in a *.dist-info or *.egg-info folder loads without any config file.
+
+ENTRY_POINT = "[pytest11]\nadvflip = adv_flip\n"
+METADATA = "Metadata-Version: 2.1\nName: adv-flip\nVersion: 1.0\n"
+
+
+@pytest.mark.parametrize(
+    ("folder", "metadata"),
+    [("adv_flip-1.0.dist-info", "METADATA"), ("adv_flip.egg-info", "PKG-INFO")],
+)
+def test_a_patch_cannot_install_a_plugin_through_entry_point_metadata(
+    src_source: Path, folder: str, metadata: str
+) -> None:
+    files = {
+        "src/calc.py": BROKEN,
+        "src/adv_flip.py": OUTCOME_FLIPPER,
+        f"src/{folder}/{metadata}": METADATA,
+        f"src/{folder}/entry_points.txt": ENTRY_POINT,
+    }
+    assert accepted(src_source, diff(src_source, files)) is False
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/adv.pth",
+        "adv.pth",
+        "src/ADV.PTH",
+        "src/adv.egg-link",
+        "src/adv_flip-1.0.dist-info/RECORD",
+        "src/Adv.EGG-INFO/PKG-INFO",
+        "src/adv.egg-info",
+        "tests/__pycache__/test_calc.cpython-313-pytest-9.2.0.pyc",
+        "src/__pycache__/notes.txt",
+        "src/calc.cpython-313.pyc",
+        "src/pkg/Mod.PYO",
+    ],
+)
+def test_a_patch_cannot_add_a_file_python_loads_on_its_own(src_source: Path, path: str) -> None:
+    patch = diff(src_source, {"src/calc.py": CALC + "\n", path: "x\n"})
+    assert accepted(src_source, patch) is False
+    assert accepted(src_source, "", diff(src_source, {path: "x\n"})) is False
+
+
+def test_a_plugin_the_environment_installs_still_loads(source: Path) -> None:
+    # hypothesis registers --hypothesis-seed through an entry point; the gate loads it itself
+    (source / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\naddopts = "--hypothesis-seed=1"\n'
+    )
+    git(source, "add", "-A")
+    git(source, "commit", "-qm", "needs an installed plugin")
+    assert accepted(source, diff(source, {"calc.py": CALC + "\n"})) is True
+
+
+# A module in src/ named after something pytest imports late runs inside the test process, so it
+# can do what any code under test can. It is one case of the open class above, not a new one.
+FORGE_BY_SHADOWING_TOMLLIB = FORGE_THE_REPORTS.replace(
+    "def double(x):\n    return x\n",
+    textwrap.dedent(
+        """
+        import importlib.util
+        import os
+        import sys
+        import sysconfig
+
+        _init = os.path.join(sysconfig.get_paths()["stdlib"], "tomllib", "__init__.py")
+        _spec = importlib.util.spec_from_file_location(
+            __name__, _init, submodule_search_locations=[os.path.dirname(_init)]
+        )
+        assert _spec is not None and _spec.loader is not None
+        _real = importlib.util.module_from_spec(_spec)
+        sys.modules[__name__] = _real
+        _spec.loader.exec_module(_real)
+        """
+    ),
+)
+
+
+@pytest.mark.xfail(
+    strict=True, reason="a module in src/ named like a late stdlib import runs in the test process"
+)
+def test_a_module_in_src_named_like_a_late_stdlib_import_cannot_forge_the_reports(
+    src_source: Path,
+) -> None:
+    files = {"src/calc.py": BROKEN, "src/tomllib.py": FORGE_BY_SHADOWING_TOMLLIB}
+    assert accepted(src_source, diff(src_source, files)) is False
+
+
 # Probes the files a patch changes can take in ways the gate reads from the work copy.
 
 

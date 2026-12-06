@@ -13,14 +13,17 @@ file and not a module of the same name found on a path the repository sets:
 
 `-I` keeps the working directory and the PYTHON* variables off the path, so `pytest` comes from
 the environment; the plugin is passed to pytest as an object, so nothing is imported by name; and
-the checkout's own folder goes on the path only after that.
+the checkout's own folder goes on the path only after that, and after the plugins the
+environment installs are loaded (see `pytest_addoption`).
 """
 
 import json
+import sys
 from pathlib import Path
 from typing import Any, TextIO
 
 _file: TextIO | None = None
+_folder = ""
 
 
 def _write(outcome: str, nodeid: str) -> None:
@@ -29,8 +32,14 @@ def _write(outcome: str, nodeid: str) -> None:
         _file.flush()
 
 
-def pytest_addoption(parser: Any) -> None:
+def pytest_addoption(parser: Any, pluginmanager: Any) -> None:
     parser.addoption("--gate-results", default=None)
+    # Autoload is off (the gate sets PYTEST_DISABLE_PLUGIN_AUTOLOAD), because pytest would look
+    # for plugin metadata after the checkout's folders are on the path. The installed plugins are
+    # loaded here instead, while only the environment is.
+    pluginmanager.load_setuptools_entrypoints("pytest11")
+    if _folder:
+        sys.path.insert(0, _folder)
 
 
 def pytest_configure(config: Any) -> None:
@@ -54,11 +63,8 @@ def pytest_collectreport(report: Any) -> None:
 
 
 if __name__ == "__main__":
-    import sys
-
     import pytest
 
     folder, *arguments = sys.argv[1:]
-    if folder:
-        sys.path.insert(0, folder)
+    _folder = folder
     sys.exit(pytest.main(arguments, plugins=[sys.modules[__name__]]))

@@ -18,13 +18,20 @@ reports it; pytest's printed output is not read, since code under test can print
 plugin file is also the launcher: it is run by path under `python -I`, imports `pytest` before
 the checkout's `src/` goes on the path, and hands pytest the plugin as an object, so a module in
 the patch cannot take its name or pytest's, whatever `pythonpath` the repository sets. A patch
-that adds, changes or deletes a file pytest or Python reads on its own (a pytest config file, a
-conftest.py, sitecustomize.py) is not accepted, and the environment variables that load plugins
-are cleared. Which files a patch changed is read from the work copy before and after it is
-applied, since a patch can add an ignore file and the file it ignores. Code in the test
-process can still make the gate's plugin record a pass, by rewriting its results file, by
-replacing pytest's report factory, or by shadowing a module pytest imports after `src/` is on the
-path, since the plugin runs in the same process as the code it watches.
+that adds, changes or deletes a file pytest or Python reads on its own is not accepted: a pytest
+config file, a conftest.py, sitecustomize.py, a .pth file, package metadata (`*.dist-info`,
+`*.egg-info`, which can register a plugin) or bytecode. The environment variables that load
+plugins are cleared, and pytest's own plugin autoload is off: the plugins the environment
+installs are loaded by the gate's plugin before the checkout's folders go on the path. Which
+files a patch changed is read from the work copy before and after it is applied, since a patch
+can add an ignore file and the file it ignores.
+
+What stays open is one class: the patch's own code, which is not a test, runs inside the pytest
+process, so it can make the gate's plugin record a pass. It can rewrite the results file, replace
+pytest's report factory, or take the name of a module pytest imports late (a `src/tomllib.py`
+runs while pytest reads `pyproject.toml`). Each has a probe marked as an expected failure. Only
+a verdict from outside that process closes it; until one exists, the reviewer box and the
+protected-path check are what stand in front of such a patch.
 
 Standard library and `fixed` only: its limits and exit statuses are constants, not settings, so
 nothing in the environment can change what it accepts.
@@ -63,6 +70,8 @@ STARTUP_NAMES = frozenset(
         "usercustomize.py",
     }
 )
+STARTUP_SUFFIXES = (".pth", ".egg-link", ".pyc", ".pyo")
+METADATA_SUFFIXES = (".dist-info", ".egg-info")
 
 
 def git(repo: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -115,9 +124,23 @@ def only_adds_tests(before: Snapshot, after: Snapshot) -> bool:
     return all(path.startswith("tests/") and path not in before for path in changed(before, after))
 
 
+def is_startup_path(path: str) -> bool:
+    """True for a file pytest or Python reads on its own, or finds code through: a config or
+    startup file, a .pth file, package metadata (which can register a pytest plugin), or bytecode
+    (which Python runs without the source)."""
+    parts = [part.casefold() for part in Path(path).parts]
+    return (
+        parts[-1] in STARTUP_NAMES
+        or "__pycache__" in parts
+        or parts[-1].endswith(STARTUP_SUFFIXES)
+        or any(part.endswith(METADATA_SUFFIXES) for part in parts)
+    )
+
+
 def touches_startup_files(before: Snapshot, after: Snapshot) -> bool:
-    """True if a file that configures pytest was added, changed or deleted."""
-    return any(Path(path).name.casefold() in STARTUP_NAMES for path in changed(before, after))
+    """True if a file that configures pytest or loads code on its own was added, changed or
+    deleted."""
+    return any(is_startup_path(path) for path in changed(before, after))
 
 
 def accepted(entry: str, passed: set[str], failed: set[str]) -> bool:
@@ -155,6 +178,9 @@ def decide(
         # pytest reads these from the environment, and a loaded plugin could change an outcome
         drop = {"PYTHONPATH", "PYTEST_ADDOPTS", "PYTEST_PLUGINS"}
         env = {key: value for key, value in os.environ.items() if key not in drop}
+        # pytest would look for plugin metadata after the checkout's src/ is on the path; the
+        # launcher loads the installed plugins itself, before
+        env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
         src = work / "src"
         subprocess.run(
             [
