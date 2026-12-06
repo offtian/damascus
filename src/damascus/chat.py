@@ -92,6 +92,10 @@ class Chat:
         )
         return False
 
+    def has_thread(self, channel: str, thread_ts: str) -> bool:
+        """Whether the thread was opened, by a mention the allowlist let through."""
+        return self._threads.state(channel, thread_ts) is not None
+
     def latest_revision(self, channel: str, thread_ts: str) -> int:
         row = self._conn.execute(
             "select coalesce(max(revision), 0) from thread_drafts"
@@ -164,13 +168,17 @@ class Chat:
             return Reply.STALE
         match button:
             case Button.REVISE:
-                return await self._revise(
-                    user,
-                    channel,
-                    thread_ts,
-                    event_id,
+                # The approved draft's buttons stay on screen, so a press can come while its
+                # ticket builds or its PR is open, and then the running ticket is cancelled.
+                state = self._threads.state(channel, thread_ts)
+                if state is None or state not in (
                     ThreadState.AWAITING_APPROVAL,
-                    kind="REVISION",
+                    ThreadState.BUILDING,
+                    ThreadState.IN_REVIEW,
+                ):
+                    return Reply.IGNORED
+                return await self._revise(
+                    user, channel, thread_ts, event_id, state, kind="REVISION"
                 )
             case Button.APPROVE:
                 return await self._approve(channel, thread_ts, event_id, revision)
