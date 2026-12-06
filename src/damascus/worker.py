@@ -304,7 +304,8 @@ def make_tools(repo: Path, package: WorkPackage) -> list[FunctionTool]:
         )
         return out[-settings.get().tool_output_chars :]
 
-    return [*read_tools(repo), write_file, run_tests]
+    read_file, list_files, search = read_tools(repo)
+    return [read_file, write_file, list_files, search, run_tests]
 
 
 def prompt_of(package: WorkPackage) -> str:
