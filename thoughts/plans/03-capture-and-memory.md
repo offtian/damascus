@@ -20,12 +20,12 @@ Give Damascus a memory that learns from its own runs, adapted from the meta-know
 
 ## Key unresolved issues
 
-- **Store: Postgres 16 + pgvector instead of Neo4j** \[TBC\] (decision T6) · changes schema, ops and graph jobs · you, step 1.1. **Phase 2 should not start until this is answered.**
+- **Store: Postgres + pgvector, not Neo4j** (decision T6, decided under delegation, 5 Dec).
 - **Recall store: own tables or Hindsight** \[TBC\] · spike Hindsight (MIT, pgvector) before step 3.3, then you decide; ours must still keep provenance, releases and the outcome hook.
 - **Extractor: our own, or the Agents SDK's sandbox Memory** \[TBC\] · spike in step 3.1: the SDK's Memory runs in the box as the candidate extractor, with the orchestrator gating its output and mounting only read-only releases.
 - **Prompt Guard 2 licence** \[TBC\] · needs a licence check before use · you, step 3.2.
 - **Embedding model** \[TBC\] · a small local model on Ollama, given all-local · you, step 1.3.
-- **Extractor and gate models** \[TBC\] (decision T7) · all-local points to Ollama · you.
+- **Extractor and gate models: local on Ollama** through the relay (decision T7, decided under delegation, 5 Dec).
 - **Decay rule** \[TBC\] · default proposed: unused for 30 days and not in any passing release → archived · you, step 3.6.
 
 ## Phased plan
@@ -34,7 +34,7 @@ Give Damascus a memory that learns from its own runs, adapted from the meta-know
 
 | # | Step | Gate | Goal | I/O | Risks | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1.1 | Confirm the store | \[NEEDS APPROVAL\] Postgres + pgvector (one database for events, learnings, releases, evals) or Neo4j (native graph, second database)? | Fix the substrate | In: design doc storage section. Out: decision logged | Picking Neo4j adds a second system to run for little POC gain | Decision recorded with reason |
+| 1.1 | Confirm the store | \[APPROVED\] Postgres + pgvector (T6, decided under delegation, 5 Dec) | Fix the substrate | In: design doc storage section. Out: decision logged | Picking Neo4j adds a second system to run for little POC gain | Decision recorded with reason |
 | 1.2 | Schema with provenance classes | \[NEEDS APPROVAL\] Are these provenance classes right: TRUSTED (from gate PASS + your merge), HUMAN (your correction), UNTRUSTED (anything from repo text, Slack paste, web)? | Make the trust rule enforceable in SQL | In: design doc data model. Out: migration for session\_events, learnings, learning\_transitions, learning\_edges, memory\_releases, injections, session\_outcomes | A class too coarse lets untrusted text in | Migration applies cleanly; a CHECK or view stops UNTRUSTED rows from being packaged |
 | 1.3 | Embedding model | \[NEEDS APPROVAL\] Local (e.g. via Ollama) or hosted, and which one? | Fix vector dimensions before data exists | In: decision T2, T7. Out: model id, dimension | Changing later means re-embedding everything | Recall smoke test returns the planted learning first on 10 of 10 queries |
 

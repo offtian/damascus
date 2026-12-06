@@ -20,7 +20,8 @@ uv run pyright                       # strict mode, covers src/ and tests/
 uv run pytest
 uv run pytest tests/test_x.py::test_name   # single test
 scripts/mlflow.sh                          # local trace viewer on http://127.0.0.1:5001
-spikes/box.sh <image> <command>            # any box run loads its spans while mlflow.sh is up
+scripts/relay.sh up                        # the relay boxes call models through; secrets in ~/.config/damascus/relay.env
+spikes/box.sh <image> <command>            # needs the relay; any box run loads its spans while mlflow.sh is up
 just trace qwen3.6:latest 1                # shortcut for a traced spike run
 ```
 

@@ -123,7 +123,7 @@ async def one_run(model: str, tracer: Tracer) -> dict[str, Any]:
         "truncated": 0,
         "error": None,
     }
-    client = AsyncOpenAI(base_url=RELAY, api_key="spike", timeout=600)
+    client = AsyncOpenAI(base_url=RELAY, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600)
     create = client.responses.create
 
     async def recording_create(*args: Any, **kwargs: Any) -> Any:
@@ -182,7 +182,7 @@ async def one_run(model: str, tracer: Tracer) -> dict[str, Any]:
 
 async def truncation_probe(model: str) -> dict[str, Any]:
     """Force a tool call to be cut off by the output cap, streamed, and report what comes back."""
-    client = AsyncOpenAI(base_url=RELAY, api_key="spike", timeout=600)
+    client = AsyncOpenAI(base_url=RELAY, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600)
     cap = 60
     stream = await client.responses.create(
         model=model,
