@@ -73,6 +73,10 @@ class Chat:
         )
         return False
 
+    def has_thread(self, channel: str, thread_ts: str) -> bool:
+        """Whether the thread was opened, by a mention the allowlist let through."""
+        return self._threads.state(channel, thread_ts) is not None
+
     def latest_revision(self, channel: str, thread_ts: str) -> int:
         row = self._conn.execute(
             "select coalesce(max(revision), 0) from thread_drafts"

@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
+    "aiohttp==3.14.5",
     "openai-agents>=0.26.2",
     "openinference-instrumentation-openai-agents>=2.8.7",
     "opentelemetry-exporter-otlp-proto-common>=1.45.2",
@@ -15,6 +16,8 @@ dependencies = [
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
+    "slack-bolt==1.30.0",
+    "slack-sdk==3.48.0",
     "temporalio>=1.37.0",
 ]
 

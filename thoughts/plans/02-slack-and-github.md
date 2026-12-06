@@ -9,13 +9,13 @@ Let you build with the agent from a Slack thread: describe what you want, agree 
 Ticked means built and checked; the note says what is still missing.
 
 - [ ] 1.1 GitHub App with minimal permissions `NEEDS APPROVAL`
-- [ ] 1.2 Slack app in Socket Mode with an allowlist `NEEDS APPROVAL`
+- [ ] 1.2 Slack app in Socket Mode with an allowlist `NEEDS APPROVAL`: the listener is built (`damascus.slack_app`); the app itself does not exist
 - [ ] 1.3 Branch protection on the Damascus repo `NEEDS APPROVAL`
 - [x] 2.1 Thread state machine `AUTONOMOUS`: pure transition table and a Postgres store; nothing sends it events yet
 - [x] 2.2 Spec agent `AUTONOMOUS`: runs in a box from the repository image; nothing starts it yet
-- [x] 2.3 Approve and revise buttons `AUTONOMOUS`: `damascus.chat`; no Slack listener calls it yet
-- [x] 2.4 Mid-run messages `AUTONOMOUS`: `damascus.chat` and `damascus.tickets`; cancelled box removal tested on a Temporal server
-- [x] 3.1 Progress posts `AUTONOMOUS`: `damascus.progress` and the workflow; nothing sends the queued posts to Slack yet
+- [x] 2.3 Approve and revise buttons `AUTONOMOUS`: `damascus.chat`; `damascus.slack_app` turns presses into calls on it, untested against a real workspace
+- [x] 2.4 Mid-run messages `AUTONOMOUS`: `damascus.chat` and `damascus.tickets`; cancelled box removal tested on a Temporal server; `damascus.slack_app` calls it, untested against a real workspace
+- [x] 3.1 Progress posts `AUTONOMOUS`: `damascus.progress` and the workflow; `slack_app.Poster.post` is the sender for `flush`, and nothing calls `flush` with it yet
 - [x] 3.2 Capture thread corrections `AUTONOMOUS`: `human_signals`; nothing yet reads them
 - [x] 3.3 Capture GitHub outcomes `AUTONOMOUS`: `damascus.github_events`; no webhook endpoint and no scheduled reconcile run yet
 
@@ -49,12 +49,14 @@ Ticked means built and checked; the note says what is still missing.
 
 #### 1.2 Slack app in Socket Mode with an allowlist
 
-- **Status:** Not built
+- **Status:** Not built; the code that uses the app is built
 - **Gate:** \[NEEDS APPROVAL\] Are these scopes right (app\_mentions:read, chat:write, channels:history for one channel, reactions:read), and is the allowlist just you?
 - **Goal:** Bot that only hears allowed users in allowed channels
 - **In and out:** In: Slack workspace (T8). Out: app tokens in secret store
 - **Risk:** Anyone in the channel can drive the agent
 - **Done when:** Message from a non-allowlisted user is ignored and logged
+
+**What the code needs from you.** `damascus.slack_app.run_listener` reads `SLACK_BOT_TOKEN` (`xoxb-`, bot scopes `app_mentions:read`, `chat:write`, `channels:history`; add `groups:history` for a private channel), `SLACK_APP_TOKEN` (`xapp-`, with `connections:write`), `DAMASCUS_SLACK_CHANNEL` (the channel id) and `DAMASCUS_SLACK_USERS` (a JSON list of user ids, which the process gives `Chat` as its allowlist), and refuses to start without the first three. Creating the app, turning on Socket Mode and Interactivity, subscribing to the `message.channels` and `app_mention` events, installing it and inviting it to the channel are yours.
 
 #### 1.3 Branch protection on the Damascus repo
 
@@ -96,7 +98,7 @@ If code-owner review can be required here, add CODEOWNERS for the protected path
 - **Risk:** Approval spoofed by another user
 - **Done when:** Button handler checks user id against the allowlist
 
-**As built (6 Dec).** `damascus.chat.Chat.on_button` hears only users on the allowlist (anyone else is logged and ignored) and acts only on the newest draft: a press on an older one answers `STALE`. Approve applies `APPROVED` and starts the ticket's workflow; revise applies `SPEC_REVISED` and asks for a new draft. `on_draft` stores the spec agent's `SpecDraft`, its base commit and a revision number in `thread_drafts` (migration `0011`), and the button carries that revision. The ticket id is derived from the thread and revision, so a press delivered twice starts the same workflow, and `TemporalBuilds` starts it with an id policy that refuses to run a finished ticket again. Tests: a stranger's approve does nothing; an old draft's button does nothing; a repeated press asks for one ticket. Not done: no Slack listener (Bolt, T28) turns a press into this call, because step 1.2 is not done; the base commit is still passed in by the caller: `pr.head_commit` reads the default branch's tip through the API (and `installation_token` can ask for read-only permissions for it), but nothing calls it until the listener exists.
+**As built (6 Dec).** `damascus.chat.Chat.on_button` hears only users on the allowlist (anyone else is logged and ignored) and acts only on the newest draft: a press on an older one answers `STALE`. Approve applies `APPROVED` and starts the ticket's workflow; revise applies `SPEC_REVISED` and asks for a new draft. `on_draft` stores the spec agent's `SpecDraft`, its base commit and a revision number in `thread_drafts` (migration `0011`), and the button carries that revision. The ticket id is derived from the thread and revision, so a press delivered twice starts the same workflow, and `TemporalBuilds` starts it with an id policy that refuses to run a finished ticket again. Tests: a stranger's approve does nothing; an old draft's button does nothing; a repeated press asks for one ticket. Slack side: `damascus.slack_app` (Bolt, Socket Mode, T28) turns a press of `damascus_approve` or `damascus_revise` into `Chat.on_button`, with the revision from the button's value; the press is acknowledged first and handled after, and its event id is the user, the button and the click's timestamp, so a redelivered press is one event. `Poster.post_draft` writes the draft with its two buttons (spec, tests and file scope escaped so model text cannot mention anyone, and cut to Slack's block limit). Tested with Bolt dispatching payloads against a fake chat and fake client, and once against the real handlers on Postgres. Not done: nothing yet runs the spec agent and calls `post_draft` when the listener reports a thread needs a draft (it calls the `drafting` callback it is given), and no real workspace has been connected; the base commit is still passed in by the caller: `pr.head_commit` reads the default branch's tip through the API (and `installation_token` can ask for read-only permissions for it), but nothing calls it until the listener exists.
 
 #### 2.4 Mid-run messages
 
@@ -107,7 +109,7 @@ If code-owner review can be required here, add CODEOWNERS for the protected path
 - **Risk:** Old and new box both open PRs
 - **Done when:** Old box cancelled before the new ticket starts (test)
 
-**As built (6 Dec).** A message while a ticket is BUILDING or IN_REVIEW applies `SPEC_REVISED`, records the correction and calls `Builds.cancel` for the running revision. `TemporalBuilds.cancel` returns only when the workflow has ended, and the box activities heartbeat and are started with `WAIT_CANCELLATION_COMPLETED`, so the activity's `finally` has removed the box by then (checked on a real Temporal server with a box that takes 0.5 s to remove itself; with `TRY_CANCEL` the test fails). Approving a later revision cancels every earlier one first, so a message that never reached the handler cannot leave two tickets running. An open PR of the superseded revision is left for you to close. Not done: no Slack listener calls it.
+**As built (6 Dec).** A message while a ticket is BUILDING or IN_REVIEW applies `SPEC_REVISED`, records the correction and calls `Builds.cancel` for the running revision. `TemporalBuilds.cancel` returns only when the workflow has ended, and the box activities heartbeat and are started with `WAIT_CANCELLATION_COMPLETED`, so the activity's `finally` has removed the box by then (checked on a real Temporal server with a box that takes 0.5 s to remove itself; with `TRY_CANCEL` the test fails). Approving a later revision cancels every earlier one first, so a message that never reached the handler cannot leave two tickets running. An open PR of the superseded revision is left for you to close. Slack side: a message in a thread the bot holds, or a mention (in a thread, or at the top of the channel, which starts one), reaches `Chat.on_message` through `damascus.slack_app`; a message and the mention Slack sends for it share the id `message:<timestamp>`. Only the configured channel is heard, and edits, deletions and the bot's own posts are dropped. Not done: no real workspace has been connected.
 
 ### Phase 3: Feedback and signal capture — you see what is happening, the loop sees how it went
 
@@ -120,7 +122,7 @@ If code-owner review can be required here, add CODEOWNERS for the protected path
 - **Risk:** Noisy threads
 - **Done when:** At most one message per state change
 
-**As built (6 Dec).** The workflow calls the `post_progress` activity at box start, send-back, escalation, abort, gate pass, PR opened and merge. `damascus.progress.record` stores one row in `progress_posts`, unique on (ticket, kind, attempt), so a retried activity or a replayed workflow posts once, and builds the text from enums and numbers only; the one string is the PR's `https://` address. A PR-opened post also moves the thread to IN_REVIEW, and an escalation or abort sends it back to drafting, which closes the note that `BUILD_ESCALATED` was applied by hand. `flush` sends unsent posts oldest first and stops at the first failure, so an outage only delays them; a post sent just before a crash is sent again. A thread that cannot be told never stops the ticket (tested). Not done: nothing calls `flush` with a Slack client, and the merged post is queued by the workflow, so it waits for the merge signal that the GitHub side sends.
+**As built (6 Dec).** The workflow calls the `post_progress` activity at box start, send-back, escalation, abort, gate pass, PR opened and merge. `damascus.progress.record` stores one row in `progress_posts`, unique on (ticket, kind, attempt), so a retried activity or a replayed workflow posts once, and builds the text from enums and numbers only; the one string is the PR's `https://` address. A PR-opened post also moves the thread to IN_REVIEW, and an escalation or abort sends it back to drafting, which closes the note that `BUILD_ESCALATED` was applied by hand. `flush` sends unsent posts oldest first and stops at the first failure, so an outage only delays them; a post sent just before a crash is sent again. A thread that cannot be told never stops the ticket (tested). Slack side: `slack_app.Poster(client).post` has the shape `flush` sends through, and raises when Slack refuses so the post stays queued; it is blocking, so a caller in an event loop runs `flush` in a thread. Not done: nothing calls `flush` with it, since the process that would is not built, and the merged post is queued by the workflow, so it waits for the merge signal that the GitHub side sends.
 
 #### 3.2 Capture thread corrections
 
