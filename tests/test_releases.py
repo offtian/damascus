@@ -271,3 +271,62 @@ def test_the_learnings_of_a_release_come_back_as_values(conn: Conn) -> None:
     found = {learning.id: learning for learning in releases.learnings_in(conn, release_id)}
     assert found[learning_id].body == BODY
     assert releases.learnings_in(conn, 10**9) == []
+
+
+def test_a_learning_whose_text_changes_after_the_freeze_leaves_the_release(conn: Conn) -> None:
+    learning_id = active_learning(conn, body="evaluated text")
+    release_id = frozen_with(conn, learning_id)
+    new = "never evaluated text"
+    conn.execute(f"set role {ORCHESTRATOR}")
+    conn.execute(
+        "update learnings set body = %s, confirmed_body_hash = %s where id = %s",
+        (new, hashlib.sha256(new.encode()).hexdigest(), learning_id),
+    )
+    conn.execute("reset role")
+    assert learning_id not in read_as_recall(conn, release_id)
+    conn.execute(f"set role {RECALL}")
+    bodies = conn.execute(
+        "select body from released_learnings where release_id = %s", (release_id,)
+    )
+    texts = {row[0] for row in bodies.fetchall()}
+    assert not texts & {"evaluated text", new}
+    conn.execute("reset role")
+
+
+def test_a_release_cannot_be_inserted_live_retired_or_with_other_text(conn: Conn) -> None:
+    kept = active_learning(conn)
+    conn.execute(f"set role {ORCHESTRATOR}")
+    for statement in (
+        "insert into memory_releases (learning_ids, learning_hashes, status)"
+        " values ('{}', '{}', 'live')",
+        "insert into memory_releases (learning_ids, learning_hashes, promoted_at)"
+        " values ('{}', '{}', '2999-01-01')",
+    ):
+        with pytest.raises(errors.InsufficientPrivilege):
+            conn.execute(statement)
+    # Named ids with a hash that is not the learning's text, or ids that are not recallable.
+    for ids, hashes in [([kept], ["0" * 64]), ([uuid4()], ["0" * 64])]:
+        with pytest.raises(psycopg.Error, match="could read now"):
+            conn.execute(
+                "insert into memory_releases (learning_ids, learning_hashes) values (%s, %s)",
+                (ids, hashes),
+            )
+    conn.execute("reset role")
+    with pytest.raises(psycopg.Error, match="frozen"):  # not even the table's owner
+        conn.execute(
+            "insert into memory_releases (learning_ids, learning_hashes, status)"
+            " values ('{}', '{}', 'live')"
+        )
+
+
+def test_rollback_cannot_be_steered_to_a_release_that_never_ran(conn: Conn) -> None:
+    first, second = frozen_with(conn), frozen_with(conn)
+    conn.execute(f"set role {ORCHESTRATOR}")
+    releases.promote(conn, first)
+    releases.promote(conn, second)
+    with pytest.raises(errors.InsufficientPrivilege):
+        conn.execute(
+            "insert into memory_releases (learning_ids, learning_hashes, status, promoted_at)"
+            " values ('{}', '{}', 'retired', '2999-01-01')"
+        )
+    assert releases.rollback(conn) == first

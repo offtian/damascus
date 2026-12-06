@@ -1,9 +1,10 @@
 """Memory releases: freeze a set of learnings, make one live, roll back to the one before.
 
-A release is a list of learning ids taken from what recall could read at that moment. It never
-changes after that. Recall reads one release by id, the live one or one an evaluation arm is
-pinned to, and sees a release's learnings only while each is still active and TRUSTED or HUMAN,
-so withdrawing a learning removes it from every release that held it.
+A release is a list of learning ids and text hashes taken from what recall could read at that
+moment. It never changes after that. Recall reads one release by id, the live one or one an
+evaluation arm is pinned to, and sees a release's learnings only while each is still active and
+TRUSTED or HUMAN and its text is the one frozen, so withdrawing or editing a learning removes it
+from every release that held it.
 
 Whether a release deserves to go live is decided elsewhere, by the paired evaluation; `promote`
 only moves it. The caller passes a connection that is already the orchestrator's role, which is
@@ -33,10 +34,15 @@ class ReleasedLearning(BaseModel):
 
 
 def freeze(conn: Conn) -> int:
-    """Freeze what recall can read now as a new release, and return its id."""
+    """Freeze what recall can read now as a new release, and return its id.
+
+    The release holds each learning's id and the hash of its text; edit the text later and the
+    learning leaves the release, it does not change in it."""
     row = conn.execute(
-        "insert into memory_releases (learning_ids)"
-        " select coalesce(array_agg(id), '{}') from recallable_learnings returning id"
+        "insert into memory_releases (learning_ids, learning_hashes)"
+        " select coalesce(array_agg(id order by id), '{}'),"
+        " coalesce(array_agg(encode(sha256(convert_to(body, 'UTF8')), 'hex') order by id), '{}')"
+        " from recallable_learnings returning id"
     ).fetchone()
     assert row is not None
     return int(str(row[0]))
