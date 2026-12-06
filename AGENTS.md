@@ -73,10 +73,14 @@ Agents run the whole cycle without waiting for the user: pick the next step, imp
 1. **Pick.** Take the next unbuilt step in `thoughts/plans/00-overview.md` and its plan. Proceed on `[APPROVED]` and `[AUTONOMOUS]` steps. Resolve a `[NEEDS APPROVAL]` question or a `[TBC]` item that blocks the next step as described in Deciding a gate, then proceed. `[TBC]` information is never assumed.
 2. **Implement** on a branch in a worktree, test-first, with the checks from Commands passing locally.
 3. **Open the PR** against `main`, ready for review once the checks pass. Update the plan and `00-overview.md` in the same PR, so what the code does and what the plans say never differ.
-4. **Review.** Run an independent review of the diff (`/code-review`, or a reviewer subagent that is given the diff and not the author's conclusions). Fix every real finding and repeat until a review finds nothing, then push.
-5. **Merge** under the conditions below.
+4. **Review.** The author never verifies its own work. Run the `adversary` subagent, which is a different model from the author, on the diff and the step's intent, without the author's conclusions. It tries to break the change, and a finding counts only if a command and its output prove it; style, naming and risks that need a future change are dropped. Fix every proven finding and run it again until it reports none, then push. Green CI alone never authorizes a merge.
+5. **Merge** under the conditions below. A hook (`.claude/settings.json`) refuses a merge that breaks them.
 6. **Validate.** After the merge, update the worktree to `main` and run `uv run ruff check .`, `uv run ruff format --check .`, `uv run pyright` and `uv run pytest`, plus whatever the step itself says to run (a box run, an eval). If main is broken, revert the merge through a new PR at once, and merge the revert under the same conditions, before any further work.
 7. **Report and continue.** Say what merged, what was validated and what is next, then start the next step.
+
+Models by role: the author is whichever model is running the session, the `adversary` is a different one (Opus), and Fable 5.2 runs only as `gate-decider`, so the most capable model is spent on decisions, not routine edits.
+
+Unattended runs use `/cycle` under `/loop 1h`. Each tick looks at what the last one left (open PRs, branches, the overview) and judges progress by side effects: a push, a merged PR, a changed plan row. A run that shows none for two ticks is stuck, so the next tick reports it and starts the step again from the plan rather than resuming a stalled branch. A tick that changed nothing says nothing.
 
 Stop and ask the user, with the one question that unblocks the work, when:
 
@@ -87,9 +91,9 @@ Stop and ask the user, with the one question that unblocks the work, when:
 
 ## Deciding a gate
 
-The user has delegated every `[NEEDS APPROVAL]` question and every `[TBC]` item to the most capable model available, currently Fable 5.2 (`model: "fable"` on the Agent tool), to decide in the user's interest. The agent does not decide these itself and does not wait for the user.
+The user has delegated every `[NEEDS APPROVAL]` question and every `[TBC]` item to the `gate-decider` subagent, which runs the most capable model available, currently Fable 5.2, to decide in the user's interest. The agent does not decide these itself and does not wait for the user.
 
-1. **Brief a fresh subagent.** Give it the question as written on the step, the options with their costs and what each changes, the facts found in the repo and `docs/prd.md`, and the user's stated aims (a self-improving factory that runs on one Mac with no hosting cost and spends only on hosted tokens). Do not give it the agent's own preferred answer, so it is not anchored. Ask for a recommendation, the reasoning, what would change it, and what it is least sure of.
+1. **Brief `gate-decider`.** Give it the question as written on the step, the options with their costs and what each changes, the facts found in the repo and `docs/prd.md`, and the user's stated aims (a self-improving factory that runs on one Mac with no hosting cost and spends only on hosted tokens). Do not give it the agent's own preferred answer, so it is not anchored. Ask for a recommendation, the reasoning, what would change it, and what it is least sure of.
 2. **Take its decision** unless it asks for something the user alone can give (an account, a key, a personal preference nobody can infer) or the decision is outside the delegation below.
 3. **Record it** where the question was asked: change the marker to `[APPROVED]` (or fill in the `[TBC]` item) with the answer, the date and "decided under delegation (Fable 5.2)", as T4, T6 and T7 are in `docs/decisions.md`; add or update the T-number there and in every plan that cites it. Put the reasoning and the doubts in `docs/decisions.md`, so the user can overturn it later.
 
@@ -102,7 +106,7 @@ An agent may merge a pull request when every condition below holds. If any fails
 - The diff touches no protected path, and neither `AGENTS.md` nor `CLAUDE.md`. Those define what passing means and how agents behave, so a change to them is the user's alone, however small.
 - The diff changes `docs/` and gate markers only to record a decision taken under Deciding a gate: `[NEEDS APPROVAL]` or `[TBC]` becoming `[APPROVED]` or an answer, with the date and "decided under delegation". It never removes a gate that nobody answered, and never loosens one the user set.
 - The step the PR builds is `[APPROVED]` or `[AUTONOMOUS]`, including by delegation.
-- Every required check has passed (`gh pr checks` shows none failing or pending), the independent review from step 4 of the cycle found nothing left to fix, and the PR has no unresolved review comments.
+- Every required check has passed (`gh pr checks` shows none failing or pending), the adversary from step 4 of the cycle reported no proven finding at the head being merged, and the PR has no unresolved review comments.
 - The merge is a plain merge commit from `gh pr merge --merge`: no `--admin`, no bypass of branch protection, no force-push, no edit of branch protection or workflow settings to make a check pass.
 
 A runtime that forbids an agent to merge, such as a background job whose own rules say so, takes precedence: that agent opens the PR, reports it ready, and leaves the merge. The next agent without that restriction, or the user, merges it.
