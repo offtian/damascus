@@ -49,8 +49,9 @@ COPY --from=seed-checkout --chown=box /repo /repo
 ENV PATH=/opt/venv/bin:$PATH PYTHONPATH=/repo/src
 USER box
 WORKDIR /repo
-# One commit with no upstream history, so a scorer can diff what an agent changed.
-RUN git init -q && git add -A && git -c user.name=base -c user.email=base@localhost commit -qm base
+# One commit, tagged base, with no upstream history, so a scorer can diff what an agent
+# changed even if the agent commits.
+RUN git init -q && git add -A && git -c user.name=base -c user.email=base@localhost commit -qm base && git tag base
 
 # LiteLLM v1.111.0, pinned by digest and cosign-verified, with its config baked in so the
 # relay needs no host folder shared with Docker.

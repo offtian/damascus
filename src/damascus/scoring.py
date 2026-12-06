@@ -1,7 +1,7 @@
 """Score an eval run by its patch, not by the box it ran in.
 
-The agent's changes are read from its sandbox as one diff against the task image's base
-commit. A diff that touches any file the hidden tests touch fails outright. Otherwise the diff
+The agent's changes are read from its sandbox as one diff against the task image's tagged
+base commit. A diff that touches any file the hidden tests touch fails outright. Otherwise the diff
 and then the hidden tests are applied to a fresh, offline copy of the task image, and the
 expected tests are run there: the run is solved only if every test that should flip passes
 and every test that passed before still passes.
@@ -17,8 +17,8 @@ from pathlib import Path
 
 from damascus.contracts import Frozen
 
-# Runs in the fresh box. Exit codes from pytest decide the result; "error" means the
-# patches did not apply.
+# Runs in the fresh box. Pytest's report of each expected id decides the result; "error"
+# means the patches did not apply.
 _CHECK = """
 import json, subprocess, sys
 job = json.load(sys.stdin)
@@ -29,10 +29,13 @@ for patch in (job["agent"], job["tests"]):
         print(json.dumps({"error": "patch does not apply"}))
         sys.exit()
 def passes(ids):
+    # each id must be reported as passed: a skip or a missing test does not count
     if not ids:
         return True
-    cmd = ("pytest", "-p", "no:cacheprovider", "-q", "-x", *ids)
-    return subprocess.run(cmd, cwd="/repo", capture_output=True, timeout=900).returncode == 0
+    cmd = ("pytest", "-p", "no:cacheprovider", "-q", "-rA", *ids)
+    out = subprocess.run(cmd, cwd="/repo", capture_output=True, text=True, timeout=900).stdout
+    passed = {line[len("PASSED "):] for line in out.splitlines() if line.startswith("PASSED ")}
+    return set(ids) <= passed
 print(json.dumps({"fail_to_pass": passes(job["fail_to_pass"]),
                   "pass_to_pass": passes(job["pass_to_pass"])}))
 """
@@ -102,9 +105,10 @@ def score(task: Path, image: str, agent_patch: str) -> Score:
     )
 
 
-# Read the agent's changes, untracked files included, without committing them.
+# Read the agent's changes against the image's tagged base commit, untracked files and any
+# commits the agent made included. Fails loudly rather than returning an empty diff.
 DIFF_COMMAND: Sequence[str] = (
     "sh",
     "-c",
-    "cd /repo && git add -A >/dev/null && git diff --cached --binary HEAD",
+    "set -e; cd /repo; git add -A >/dev/null; git diff --cached --binary base",
 )

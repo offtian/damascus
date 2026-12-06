@@ -33,6 +33,19 @@ def test_touching_a_hidden_test_fails_without_running_anything(tmp_path: Path) -
     assert not result.solved
 
 
+SKIP_EVERYTHING = """diff --git a/conftest.py b/conftest.py
+new file mode 100644
+--- /dev/null
++++ b/conftest.py
+@@ -0,0 +1,6 @@
++import pytest
++
++
++def pytest_collection_modifyitems(items):
++    for item in items:
++        item.add_marker(pytest.mark.skip)
+"""
+
 TASK = Path(__file__).resolve().parents[1] / "data" / "tasks" / "openai-agents-python-6452"
 IMAGE = "damascus-task:6452"
 
@@ -50,3 +63,5 @@ def test_reference_solution_scores_solved_and_no_patch_does_not() -> None:
     assert score(TASK, IMAGE, solution).solved
     empty = score(TASK, IMAGE, "")
     assert empty.patch_applies and not empty.fail_to_pass and not empty.solved
+    # the reference fix plus a conftest that skips every test is not a solve
+    assert not score(TASK, IMAGE, solution + SKIP_EVERYTHING).solved
