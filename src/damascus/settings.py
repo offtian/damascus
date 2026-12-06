@@ -65,6 +65,9 @@ class Settings(BaseSettings):
         default=120_000, gt=0
     )  # of the compressed request (128 KiB limit)
 
+    # The database the orchestrator and the memory workers share; never reached from a box.
+    database_url: str = "postgresql:///damascus"
+
     # The orchestrator.
     max_send_backs: int = Field(
         default=2, ge=0
