@@ -13,11 +13,12 @@ Standard library plus the `git` and `openssl` binaries, so there is no dependenc
 import base64
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -86,9 +87,14 @@ def git(*args: str, cwd: Path, token: str) -> str:
 
 
 def installation_token(
-    repo: str, app_id: str, key_path: Path, call: Api = lambda m, p, t, b: api(m, p, t, b)
+    repo: str,
+    app_id: str,
+    key_path: Path,
+    call: Api = lambda m, p, t, b: api(m, p, t, b),
+    permissions: Mapping[str, str] = PERMISSIONS,
 ) -> str:
-    """An installation token for `repo` alone, with only the permissions in PERMISSIONS."""
+    """An installation token for `repo` alone, with only `permissions` (PERMISSIONS by default;
+    a caller that only reads asks for read)."""
     jwt = app_jwt(app_id, key_path)
     installation = call("GET", f"/repos/{repo}/installation", jwt, None)["id"]
     name = repo.split("/")[1]
@@ -96,9 +102,18 @@ def installation_token(
         "POST",
         f"/app/installations/{installation}/access_tokens",
         jwt,
-        {"repositories": [name], "permissions": PERMISSIONS},
+        {"repositories": [name], "permissions": permissions},
     )
     return grant["token"]
+
+
+def head_commit(repo: str, token: str, call: Api = lambda m, p, t, b: api(m, p, t, b)) -> str:
+    """The commit at the tip of the repository's default branch, as a 40-character hash."""
+    branch = call("GET", f"/repos/{repo}", token, None)["default_branch"]
+    sha = str(call("GET", f"/repos/{repo}/commits/{branch}", token, None)["sha"])
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise RuntimeError(f"GitHub gave {sha!r} for the head of {repo}")
+    return sha
 
 
 def describe(ticket: Ticket, result: BoxResult) -> str:

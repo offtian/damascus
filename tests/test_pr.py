@@ -126,3 +126,33 @@ def test_git_failures_do_not_echo_the_token(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="clone failed") as err:
         pr.git("clone", "--quiet", f"file:///{TOKEN}", ".", cwd=tmp_path, token=TOKEN)
     assert TOKEN not in str(err.value)
+
+
+def test_a_reading_token_can_ask_for_read_only_permissions(tmp_path: Path) -> None:
+    key = tmp_path / "key.pem"
+    subprocess.run(
+        ["openssl", "genrsa", "-out", str(key), "2048"], check=True, capture_output=True
+    )
+    rec = Recorder()
+    pr.installation_token("offtian/damascus", "123", key, rec.call, {"contents": "read"})
+    assert rec.api[-1][3] == {"repositories": ["damascus"], "permissions": {"contents": "read"}}
+
+
+def test_the_head_commit_is_the_tip_of_the_default_branch() -> None:
+    sha = "d" * 40
+    paths: list[str] = []
+
+    def call(method: str, path: str, token: str, body: dict[str, Any] | None) -> Any:
+        paths.append(path)
+        return {"default_branch": "trunk"} if path == "/repos/o/r" else {"sha": sha}
+
+    assert pr.head_commit("o/r", TOKEN, call) == sha
+    assert paths == ["/repos/o/r", "/repos/o/r/commits/trunk"]
+
+
+def test_a_head_that_is_not_a_commit_hash_is_refused() -> None:
+    def call(method: str, path: str, token: str, body: dict[str, Any] | None) -> Any:
+        return {"default_branch": "main", "sha": "not-a-hash"}
+
+    with pytest.raises(RuntimeError, match="head of o/r"):
+        pr.head_commit("o/r", TOKEN, call)
