@@ -15,7 +15,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Worker
 
-from damascus import boxes, orchestrator
+from damascus import boxes, orchestrator, reviewer
 from damascus.contracts import (
     BoxResult,
     BoxStatus,
@@ -393,3 +393,43 @@ def test_the_gate_box_is_removed_even_when_it_cannot_be_started(
     with pytest.raises(OSError, match="docker"):
         asyncio.run(env.run(orchestrator.run_gate_tests, pkg.ticket, done_result(pkg), "image:1"))
     assert len(removed) == 1
+
+
+def run_review(pkg: WorkPackage) -> Verdict:
+    result = done_result(pkg, patch="P", test_patch="T")
+    return asyncio.run(
+        ActivityEnvironment().run(orchestrator.run_review_box, pkg.ticket, result, "image:1")
+    )
+
+
+@pytest.mark.parametrize("verdict", list(Verdict))
+def test_the_review_box_returns_the_verdict_and_hands_over_the_patch(
+    monkeypatch: pytest.MonkeyPatch, verdict: Verdict
+) -> None:
+    pkg = package()
+    fake = FakeDocker("REVIEW " + json.dumps({"verdict": verdict.value, "reasons": "because"}))
+    fake.install(monkeypatch)
+    assert run_review(pkg) is verdict
+    ((name, _, argv, _),) = fake.started
+    assert argv[:4] == list(orchestrator.REVIEWER) and fake.stopped == [name]
+    request = reviewer.decode(argv[-1])
+    assert (request["patch"], request["test_patch"], request["spec"]) == ("P", "T", pkg.ticket.spec)
+    assert request["base_commit"] == pkg.ticket.base_commit
+
+
+@pytest.mark.parametrize(
+    ("log", "error"),
+    [
+        ("OTLP {}", ValueError),  # no verdict
+        ('REVIEW {"verdict": "LGTM", "reasons": "x"}', ValueError),  # not one of the three
+        ("REVIEW not json", ValueError),
+    ],
+)
+def test_a_review_without_a_valid_verdict_raises_and_the_box_is_removed(
+    monkeypatch: pytest.MonkeyPatch, log: str, error: type[Exception]
+) -> None:
+    fake = FakeDocker(log)
+    fake.install(monkeypatch)
+    with pytest.raises(error):
+        run_review(package())
+    assert len(fake.stopped) == 1
