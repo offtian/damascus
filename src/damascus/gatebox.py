@@ -12,6 +12,10 @@ The tests that run are the ones in the base commit. A test patch may add new fil
 a patch that changes or deletes an existing file fails, so the agent cannot weaken a test, and
 the protected tests always run as they were at the base. The patch is accepted only if every test
 the image's own run passed still passes, and every acceptance test named in the ticket passes.
+An acceptance entry is a file, or `file::name` for a test, a class or one parameter. It is
+matched against the file the plugin recorded for each collected test, not against the start of
+the id, so a folder in the test patch named like an entry cannot stand in for a test that was
+skipped or never written. Each entry must match a test that passed, and nothing under it may fail.
 
 What the tests did comes from `gateplugin`, which writes each outcome to a file as pytest
 reports it; pytest's printed output is not read, since code under test can print anything. A run
@@ -153,12 +157,26 @@ def touches_startup_files(before: Snapshot, after: Snapshot) -> bool:
     return any(is_startup_path(path) for path in changed(before, after))
 
 
-def accepted(entry: str, passed: set[str], failed: set[str]) -> bool:
+def covers(entry: str, path: str, tail: str) -> bool:
+    """An acceptance entry names a file, or `file::name` (a test, a class, or one parameter).
+
+    `path` is the file pytest collected a test from and `tail` the rest of its id. A file is
+    compared whole, so a folder named like an entry cannot hold a test that counts for it.
+    """
+    file, colons, name = entry.partition("::")
+    if not file or file.startswith(("-", "/")) or ".." in file.split("/") or path != file:
+        return False
+    want = colons + name
+    return tail == want or tail.startswith((f"{want}::", f"{want}["))
+
+
+def accepted(
+    entry: str, passed: set[str], failed: set[str], where: dict[str, tuple[str, str]]
+) -> bool:
     """An acceptance test, or a whole file of them, has passed and nothing under it has not."""
-    under = (f"{entry}::", f"{entry}[")
 
     def mine(ids: set[str]) -> set[str]:
-        return {i for i in ids if i == entry or i.startswith(under)}
+        return {i for i in ids if i in where and covers(entry, *where[i])}
 
     return bool(mine(passed)) and not mine(failed)
 
@@ -216,8 +234,14 @@ def decide(
     failed = ids["failed"]
     passed = ids["passed"] & ids["done"] - failed
     before = set(_PASSED.findall(baseline.read_text()))
+    # where each test was collected from, for files that are regular files in the work copy
+    where = {
+        nodeid: (path, nodeid.removeprefix(path))
+        for nodeid, path in (value for kind, value in lines if kind == "at")
+        if nodeid.startswith(path) and (work / path).is_file()
+    }
     wanted: list[str] = request["acceptance_tests"]
-    return before <= passed and all(accepted(entry, passed, failed) for entry in wanted)
+    return before <= passed and all(accepted(entry, passed, failed, where) for entry in wanted)
 
 
 def main() -> int:

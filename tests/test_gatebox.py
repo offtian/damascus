@@ -155,4 +155,5 @@ def test_a_suite_that_runs_too_long_cannot_be_checked(source: Path) -> None:
 def test_acceptance_entries(
     entry: str, passed: set[str], failed: set[str], expected: bool
 ) -> None:
-    assert gatebox.accepted(entry, passed, failed) is expected
+    where = {i: (i.split("::")[0], i.removeprefix(i.split("::")[0])) for i in passed | failed}
+    assert gatebox.accepted(entry, passed, failed, where) is expected

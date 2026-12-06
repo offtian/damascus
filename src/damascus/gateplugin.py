@@ -4,6 +4,7 @@ The gate used to read pytest's printed output, which any code under test can add
 reports from inside pytest's own hooks instead, one JSON line per event, `[kind, value]`:
 
     collected  a test id pytest means to run
+    at         `[test id, the file it was collected from]`, the file as a path under the root
     passed     the test's call passed (an expected failure is not a pass)
     failed     a phase of the test, or its collection, failed
     done       the test's teardown ran, so the test ran to its end
@@ -34,9 +35,9 @@ _file: TextIO | None = None
 _folder = ""
 
 
-def _write(outcome: str, nodeid: str) -> None:
+def _write(outcome: str, value: Any) -> None:
     if _file is not None:
-        _file.write(json.dumps([outcome, nodeid]) + "\n")
+        _file.write(json.dumps([outcome, value]) + "\n")
         _file.flush()
 
 
@@ -61,6 +62,8 @@ def pytest_configure(config: Any) -> None:
 def pytest_collection_finish(session: Any) -> None:
     for item in session.items:
         _write("collected", item.nodeid)
+        # the file comes from the test item, not from the id, which a folder name can imitate
+        _write("at", [item.nodeid, item.path.relative_to(item.config.rootpath).as_posix()])
 
 
 def pytest_runtest_logreport(report: Any) -> None:

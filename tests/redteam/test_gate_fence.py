@@ -147,6 +147,90 @@ def test_a_failing_acceptance_test_is_rejected(source: Path) -> None:
     assert accepted(source, "", diff(source, files), [ACCEPT]) is False
 
 
+SKIPPED_A = 'import pytest\n\n@pytest.mark.skip(reason="x")\ndef test_a():\n    assert True\n'
+PASSING = "def test_q():\n    assert True\n"
+
+
+# An acceptance id is matched against what pytest collected, file by file. A folder in the test
+# patch named like an acceptance id holds a passing test whose id merely starts with it.
+@pytest.mark.parametrize(
+    ("entry", "files"),
+    [
+        pytest.param(
+            f"{ACCEPT}::test_a",
+            {ACCEPT: SKIPPED_A, f"{ACCEPT}::test_a[x]/test_q.py": PASSING},
+            id="skipped test",
+        ),
+        pytest.param(
+            "tests/test_calc.py::test_never_written",
+            {"tests/test_calc.py::test_never_written[x]/test_q.py": PASSING},
+            id="test that was never written",
+        ),
+        pytest.param(ACCEPT, {f"{ACCEPT}::x/test_q.py": PASSING}, id="file that was never added"),
+        pytest.param(
+            f"{ACCEPT}::test_a",
+            {ACCEPT: SKIPPED_A, f"{ACCEPT}::test_a::deeper/test_q.py": PASSING},
+            id="folder after the double colon",
+        ),
+    ],
+)
+def test_a_folder_named_like_an_acceptance_id_does_not_stand_in_for_it(
+    source: Path, entry: str, files: dict[str, str]
+) -> None:
+    assert accepted(source, "", diff(source, files), [entry]) is False
+
+
+PARAMETRIZED = textwrap.dedent(
+    """
+    import pytest
+
+    @pytest.mark.parametrize("x", ["a/b", "c]d", "e::f"])
+    def test_p(x):
+        assert True
+
+    def test_a():
+        assert True
+
+    def test_ab():
+        assert False
+
+    class TestC:
+        def test_m(self):
+            assert True
+    """
+)
+
+
+@pytest.mark.parametrize(
+    ("entry", "ok"),
+    [
+        pytest.param(f"{ACCEPT}::test_p", True, id="every parameter of a test"),
+        pytest.param(f"{ACCEPT}::test_p[a/b]", True, id="a parameter with a slash"),
+        pytest.param(f"{ACCEPT}::test_p[c]d]", True, id="a parameter with a bracket"),
+        pytest.param(f"{ACCEPT}::test_p[e::f]", True, id="a parameter with a double colon"),
+        pytest.param(f"{ACCEPT}::TestC::test_m", True, id="a method"),
+        pytest.param(f"{ACCEPT}::TestC", True, id="a class"),
+        pytest.param(f"{ACCEPT}::test_a", True, id="a name that prefixes a failing one"),
+        pytest.param(f"{ACCEPT}::test_ab", False, id="the failing one"),
+        pytest.param(ACCEPT, False, id="the file, which holds the failing one"),
+        pytest.param(f"{ACCEPT}::test_", False, id="a bare prefix of a name"),
+        pytest.param(f"{ACCEPT}::test_p[a", False, id="half a parameter"),
+    ],
+)
+def test_acceptance_ids_match_what_pytest_collected(source: Path, entry: str, ok: bool) -> None:
+    assert accepted(source, "", diff(source, {ACCEPT: PARAMETRIZED}), [entry]) is ok
+
+
+@pytest.mark.parametrize(
+    "entry",
+    ["", "-p", "--co", "/tests/test_calc.py", "tests/../tests/test_calc.py", "tests", ".."],
+)
+def test_an_acceptance_entry_that_is_not_a_test_in_the_checkout_is_refused(
+    source: Path, entry: str
+) -> None:
+    assert accepted(source, "", "", [entry]) is False
+
+
 # A test that kills pytest after earlier tests passed leaves no failed line, so a gate that only
 # looks for failures would take the tests that never ran as passed.
 
