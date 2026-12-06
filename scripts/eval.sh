@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run the eval set through Harbor. Needs the relay (scripts/relay.sh up) and exported tasks.
-#   scripts/eval.sh [--memory] [harbor run options, e.g. --n-tasks 3]
+#   scripts/eval.sh [--memory] --config evals/sample-40.yaml   # or --path data/tasks, plus options
 # Results go to data/jobs; scripts/harbor.sh view data/jobs shows them.
 set -eu
 cd "$(dirname "$0")/.."
