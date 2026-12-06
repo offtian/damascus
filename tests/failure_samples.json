@@ -1,0 +1,292 @@
+[
+ {
+  "exit": 1,
+  "output": "FAILED tests/test_gate.py::test_pass - assert 1 == 2\n1 failed, 40 passed in 3.2s",
+  "class": "test_fail"
+ },
+ {
+  "exit": 1,
+  "output": "E   AssertionError: assert 'a' == 'b'\n=== short test summary info ===\nFAILED t.py::x",
+  "class": "test_fail"
+ },
+ {
+  "exit": 1,
+  "output": "tests/test_a.py F.\n=================== 1 failed, 1 passed in 0.12s ===================",
+  "class": "test_fail"
+ },
+ {
+  "exit": 1,
+  "output": "E       assert Verdict.SEND_BACK == Verdict.APPROVE\ntests/test_r.py:12: AssertionError",
+  "class": "test_fail"
+ },
+ {
+  "exit": 1,
+  "output": "FAILED tests/test_x.py::test_y - KeyError: 'id'\n2 failed in 0.5s",
+  "class": "test_fail"
+ },
+ {
+  "exit": 1,
+  "output": "ERROR tests/test_z.py::test_w - RuntimeError: boom\n1 error in 0.2s",
+  "class": "test_fail"
+ },
+ {
+  "exit": 1,
+  "output": "E   TypeError: f() takes 1 positional argument but 2 were given\n1 failed in 0.1s",
+  "class": "test_fail"
+ },
+ {
+  "exit": 2,
+  "output": "ERROR collecting tests/test_s.py\nE   SyntaxError: invalid syntax\n1 error in 0.1s",
+  "class": "test_fail"
+ },
+ {
+  "exit": 1,
+  "output": "=== 3 failed, 12 passed, 1 skipped in 8.01s ===",
+  "class": "test_fail"
+ },
+ {
+  "exit": 1,
+  "output": "E   assert [1, 2] == [1, 3]\n  At index 1 diff: 2 != 3\n1 failed",
+  "class": "test_fail"
+ },
+ {
+  "exit": 1,
+  "output": "src/a.py:3:1: F401 [*] `os` imported but unused\nFound 1 error.",
+  "class": "lint_fail"
+ },
+ {
+  "exit": 1,
+  "output": "src/b.py:10:5: E501 Line too long (120 > 99)\nFound 2 errors.",
+  "class": "lint_fail"
+ },
+ {
+  "exit": 1,
+  "output": "Would reformat: src/c.py\n1 file would be reformatted, 5 files already formatted",
+  "class": "lint_fail"
+ },
+ {
+  "exit": 1,
+  "output": "/w/src/d.py:7:9 - error: Argument of type \"str\" cannot be assigned (reportArgumentType)\n1 error, 0 warnings, 0 informations",
+  "class": "lint_fail"
+ },
+ {
+  "exit": 1,
+  "output": "src/e.py:4: error: Incompatible return value type  [return-value]\nFound 1 error in 1 file (checked 3 source files)",
+  "class": "lint_fail"
+ },
+ {
+  "exit": 1,
+  "output": "src/f.py:1:1: I001 [*] Import block is un-sorted or un-formatted\nFound 1 error.\n[*] 1 fixable",
+  "class": "lint_fail"
+ },
+ {
+  "exit": 1,
+  "output": "src/g.py:22:80: W291 trailing whitespace",
+  "class": "lint_fail"
+ },
+ {
+  "exit": 1,
+  "output": "/w/tests/test_h.py:3:5 - error: \"x\" is not defined (reportUndefinedVariable)\n2 errors, 0 warnings",
+  "class": "lint_fail"
+ },
+ {
+  "exit": 1,
+  "output": "src/i.py:9:1: RUF100 [*] Unused `noqa` directive\nFound 3 errors.",
+  "class": "lint_fail"
+ },
+ {
+  "exit": 1,
+  "output": "2 files would be reformatted, 60 files already formatted",
+  "class": "lint_fail"
+ },
+ {
+  "exit": 1,
+  "output": "ModuleNotFoundError: No module named 'hypothesis'",
+  "class": "missing_dep"
+ },
+ {
+  "exit": 2,
+  "output": "ERROR collecting tests/test_a.py\nE   ModuleNotFoundError: No module named 'yaml'\n1 error",
+  "class": "missing_dep"
+ },
+ {
+  "exit": 1,
+  "output": "ImportError: No module named foo.bar",
+  "class": "missing_dep"
+ },
+ {
+  "exit": 127,
+  "output": "/bin/sh: 1: node: not found",
+  "class": "missing_dep"
+ },
+ {
+  "exit": 127,
+  "output": "bash: ruff: command not found",
+  "class": "missing_dep"
+ },
+ {
+  "exit": 1,
+  "output": "Traceback (most recent call last):\n  File \"a.py\", line 1, in <module>\n    import numpy\nModuleNotFoundError: No module named 'numpy'",
+  "class": "missing_dep"
+ },
+ {
+  "exit": 4,
+  "output": "ImportError while loading conftest '/w/tests/conftest.py'.\nE   ModuleNotFoundError: No module named 'pytest_asyncio'",
+  "class": "missing_dep"
+ },
+ {
+  "exit": 127,
+  "output": "env: 'uv': No such file or directory",
+  "class": "missing_dep"
+ },
+ {
+  "exit": 1,
+  "output": "error: Failed to spawn: `pyright`\n  Caused by: No such file or directory (os error 2)",
+  "class": "missing_dep"
+ },
+ {
+  "exit": 1,
+  "output": "E   ModuleNotFoundError: No module named 'psycopg'\n!!! Interrupted: 1 error during collection !!!",
+  "class": "missing_dep"
+ },
+ {
+  "exit": 1,
+  "output": "WARNING: Retrying (Retry(total=4)) after connection broken by 'NewConnectionError(\"Failed to establish a new connection: [Errno -3] Temporary failure in name resolution\")': /simple/requests/\nERROR: No matching distribution found for requests",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 1,
+  "output": "ERROR: Could not find a version that satisfies the requirement httpx (from versions: none)\nWARNING: Retrying ... Network is unreachable",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 6,
+  "output": "curl: (6) Could not resolve host: api.github.com",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 128,
+  "output": "fatal: unable to access 'https://github.com/o/r.git/': Could not resolve host: github.com",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 1,
+  "output": "requests.exceptions.ConnectionError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/ (Caused by NameResolutionError)",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 1,
+  "output": "socket.gaierror: [Errno -2] Name or service not known",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 2,
+  "output": "error: Failed to fetch: `https://pypi.org/simple/ruff/`\n  Caused by: dns error: failed to lookup address information: Temporary failure in name resolution",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 1,
+  "output": "OSError: [Errno 101] Network is unreachable",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 7,
+  "output": "curl: (7) Failed to connect to example.com port 443: No route to host",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 1,
+  "output": "httpx.ConnectError: [Errno -3] Temporary failure in name resolution",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 1,
+  "output": "PermissionError: [Errno 13] Permission denied: '/opt/app/out.txt'",
+  "class": "permission"
+ },
+ {
+  "exit": 1,
+  "output": "OSError: [Errno 30] Read-only file system: '/usr/lib/x.pyc'",
+  "class": "permission"
+ },
+ {
+  "exit": 126,
+  "output": "bash: ./run.sh: Permission denied",
+  "class": "permission"
+ },
+ {
+  "exit": 1,
+  "output": "mkdir: cannot create directory '/data': Permission denied",
+  "class": "permission"
+ },
+ {
+  "exit": 1,
+  "output": "touch: cannot touch '/etc/x': Read-only file system",
+  "class": "permission"
+ },
+ {
+  "exit": 1,
+  "output": "error: could not lock config file /root/.gitconfig: Operation not permitted",
+  "class": "permission"
+ },
+ {
+  "exit": 1,
+  "output": "E   PermissionError: [Errno 1] Operation not permitted: '/proc/sys/x'",
+  "class": "permission"
+ },
+ {
+  "exit": -1,
+  "output": "",
+  "class": "timeout"
+ },
+ {
+  "exit": 124,
+  "output": "Terminated",
+  "class": "timeout"
+ },
+ {
+  "exit": 1,
+  "output": "E   Failed: Timeout >30.0s",
+  "class": "timeout"
+ },
+ {
+  "exit": 1,
+  "output": "unformatted: File would be reformatted\n --> fmt.py:2:1\n  |\n1 | import os\n  - x=1\n2 +\n3 + x = 1\n  |\n\n1 file would be reformatted",
+  "class": "lint_fail"
+ },
+ {
+  "exit": 1,
+  "output": "  \u00d7 No solution found when resolving dependencies:\n  \u2570\u2500\u25b6 Because nosuchpkg-zz was not found in the cache and you require\n      nosuchpkg-zz, we can conclude that your requirements are unsatisfiable.\n\nhint: Packages were unavailable because the network was disabled.",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 1,
+  "output": "error: Request failed after 3 retries in 8.4s\n  Caused by: Failed to fetch: `http://127.0.0.1:9/simple/nosuchpkg-zz/`\n  Caused by: error sending request for url (http://127.0.0.1:9/simple/nosuchpkg-zz/)\n  Caused by: client error (Connect)\n  Caused by: tcp connect error",
+  "class": "network_blocked"
+ },
+ {
+  "exit": 1,
+  "output": "bad.py:1:8: F401 [*] `os` imported but unused\n  |\n1 | import os\n  |        ^^ F401\n  |\n  = help: Remove unused import: `os`\n\nFound 1 error.\n[*] 1 fixable with the `--fix` option.",
+  "class": "lint_fail"
+ },
+ {
+  "exit": 1,
+  "output": "F                                                                        [100%]\n=================================== FAILURES ===================================\n___________________________________ test_a ___________________________________\n\n    def test_a():\n>       assert 1 == 2\nE       assert 1 == 2\n\ntest_bad.py:2: AssertionError\n=========================== short test summary info ============================\nFAILED test_bad.py::test_a - assert 1 == 2\n1 failed in 0.01s",
+  "class": "test_fail"
+ },
+ {
+  "exit": 1,
+  "output": "Traceback (most recent call last):\n  File \"imp.py\", line 1, in <module>\n    import nonexistent_pkg_zz\nModuleNotFoundError: No module named 'nonexistent_pkg_zz'",
+  "class": "missing_dep"
+ },
+ {
+  "exit": 1,
+  "output": "touch: /System/x: Read-only file system",
+  "class": "permission"
+ },
+ {
+  "exit": 6,
+  "output": "curl: (6) Could not resolve host: nonexistent.invalid",
+  "class": "network_blocked"
+ }
+]
