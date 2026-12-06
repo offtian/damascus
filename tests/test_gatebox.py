@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from damascus import gatebox
+from damascus import gatebox, settings
 
 CALC = "def double(x):\n    return x * 2\n"
 TRIPLE = CALC + "\ndef triple(x):\n    return x * 3\n"
@@ -19,7 +19,7 @@ BROKEN = "def double(x):\n    return x\n"
 
 @pytest.fixture(autouse=True)
 def current_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(gatebox, "PYTEST", (sys.executable, "-m", "pytest"))
+    monkeypatch.setattr(settings, "PYTEST_COMMAND", (sys.executable, "-m", "pytest"))
 
 
 def git(cwd: Path, *args: str) -> str:

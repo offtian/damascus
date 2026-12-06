@@ -27,14 +27,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-SOURCE = Path("/repo")  # the image's checkout, on a read-only root
-WORK = Path("/work/repo")
-BASELINE = Path("/opt/baseline/pytest.txt")  # what the suite passed when the image was built
-PYTEST = ("pytest",)
-SUITE_SECONDS = 1800
-
-ACCEPTED = 0
-REJECTED = 10
+from damascus import settings
 
 _PASSED = re.compile(r"^PASSED (.+)$", re.MULTILINE)  # ids can hold spaces
 _FAILED = re.compile(r"^(?:FAILED|ERROR) (.+)$", re.MULTILINE)
@@ -76,10 +69,10 @@ def accepted(entry: str, passed: set[str], failed: set[str]) -> bool:
 
 def decide(
     request: dict[str, Any],
-    source: Path = SOURCE,
-    work: Path = WORK,
-    baseline: Path = BASELINE,
-    seconds: float = SUITE_SECONDS,
+    source: Path = settings.SOURCE_REPO,
+    work: Path = settings.DEV_REPO,
+    baseline: Path = settings.BASELINE_FILE,
+    seconds: float = settings.GATE_SUITE_SECONDS,
 ) -> bool:
     shutil.copytree(source, work, symlinks=True)
     head = git(work, "rev-parse", "HEAD").stdout.strip()
@@ -95,7 +88,7 @@ def decide(
     if (work / "src").is_dir():
         env["PYTHONPATH"] = str(work / "src")
     done = subprocess.run(
-        [*PYTEST, "-p", "no:cacheprovider", "-q", "-rA"],
+        [*settings.PYTEST_COMMAND, "-p", "no:cacheprovider", "-q", "-rA"],
         cwd=work,
         env=env,
         capture_output=True,
@@ -111,7 +104,11 @@ def decide(
 
 
 def main() -> int:
-    return ACCEPTED if decide(json.load(sys.stdin)) else REJECTED
+    return (
+        settings.GATE_ACCEPTED_STATUS
+        if decide(json.load(sys.stdin))
+        else settings.GATE_REJECTED_STATUS
+    )
 
 
 if __name__ == "__main__":

@@ -51,21 +51,8 @@ from openai import AsyncOpenAI
 from openai.types.responses import ResponseStreamEvent
 from openai.types.responses.response_prompt_param import ResponsePromptParam
 
-from damascus import tracing
+from damascus import settings, tracing
 from damascus.contracts import BoxResult, BoxStatus, TestReport, WorkPackage
-
-RELAY = "http://relay:8080/v1"
-SOURCE = Path("/repo")  # the image's checkout, on a read-only root
-WORK = Path("/work/repo")  # the copy the agent edits
-PYTEST = ("pytest",)  # the repository's own, found on PATH
-TESTS_DIR = "tests"  # changes here are reported as the test patch
-
-MAX_OUTPUT = 4096  # tokens in one reply; a reply that reaches it was cut off
-TEMPERATURE = 0.2  # set here because the default differs from model to model
-LOST_RETRIES = 2  # extra asks when a reply announces a tool call and returns none
-RESERVE_SECONDS = 180  # kept back for the final test run and the diff
-TOOL_SECONDS = 900
-TAIL = 4000  # characters of tool output the model sees
 
 INSTRUCTIONS = (
     "You are a careful software engineer working in a Python repository, test-first. Write a "
@@ -121,7 +108,7 @@ class BudgetHooks(AgentHooks[Any]):
     ) -> None:
         if not response.usage.total_tokens:
             raise NoUsage
-        if response.usage.output_tokens >= MAX_OUTPUT:
+        if response.usage.output_tokens >= settings.MAX_REPLY_TOKENS:
             raise Truncated
         self.turns += 1
 
@@ -153,7 +140,7 @@ class RetryLostCalls(Model):
     ) -> ModelResponse:
         names = [tool.name for tool in tools]
         discarded = Usage()
-        for _ in range(LOST_RETRIES + 1):
+        for _ in range(settings.LOST_CALL_RETRIES + 1):
             response = await self.inner.get_response(
                 system_instructions,
                 input,
@@ -248,7 +235,9 @@ def env_for_tests(repo: Path) -> dict[str, str]:
 
 def in_scope(path: str, file_scope: Sequence[str]) -> bool:
     """Tests may always change; any other file must match a glob in the ticket's file scope."""
-    return path.startswith(f"{TESTS_DIR}/") or any(fnmatchcase(path, glob) for glob in file_scope)
+    return path.startswith(f"{settings.TESTS_DIR}/") or any(
+        fnmatchcase(path, glob) for glob in file_scope
+    )
 
 
 def resolve(repo: Path, path: str) -> Path:
@@ -292,18 +281,20 @@ def make_tools(repo: Path, package: WorkPackage) -> list[FunctionTool]:
     async def search(pattern: str) -> str:
         """Search the repository's files for a regular expression; returns file:line:text."""
         code, out = await run(["git", "grep", "-n", "-E", "-e", pattern], repo, 60)
-        return out[:TAIL] if code in (0, 1) else f"search failed: {out[-300:]}"
+        return (
+            out[: settings.TOOL_OUTPUT_CHARS] if code in (0, 1) else f"search failed: {out[-300:]}"
+        )
 
     @function_tool
     async def run_tests(ids: list[str]) -> str:
         """Run pytest on the given test ids; an empty list runs the whole suite."""
         _, out = await run(
-            [*PYTEST, "-p", "no:cacheprovider", "-q", *ids],
+            [*settings.PYTEST_COMMAND, "-p", "no:cacheprovider", "-q", *ids],
             repo,
-            TOOL_SECONDS,
+            settings.TEST_TOOL_SECONDS,
             env_for_tests(repo),
         )
-        return out[-TAIL:]
+        return out[-settings.TOOL_OUTPUT_CHARS :]
 
     return [read_file, write_file, list_files, search, run_tests]
 
@@ -334,7 +325,7 @@ async def count_tests(package: WorkPackage, repo: Path, timeout: float) -> TestR
     ids = list(package.ticket.acceptance_tests)  # the whole suite when the ticket names none
     try:
         _, out = await run(
-            [*PYTEST, "-p", "no:cacheprovider", "-q", "-rA", *ids],
+            [*settings.PYTEST_COMMAND, "-p", "no:cacheprovider", "-q", "-rA", *ids],
             repo,
             timeout,
             env_for_tests(repo),
@@ -362,8 +353,8 @@ async def build_result(
     changed = [name for name in names.split("\0") if name]
     diff = ("diff", "--cached", "--binary", "--no-renames", ticket.base_commit, "--")
     if all(in_scope(name, ticket.file_scope) for name in changed):
-        patch = await git(repo, *diff, ".", f":(exclude){TESTS_DIR}")
-        test_patch = await git(repo, *diff, TESTS_DIR)
+        patch = await git(repo, *diff, ".", f":(exclude){settings.TESTS_DIR}")
+        test_patch = await git(repo, *diff, settings.TESTS_DIR)
         report = await count_tests(package, repo, test_seconds)
     else:
         status, patch, test_patch = BoxStatus.ERROR, "", ""
@@ -384,14 +375,14 @@ async def run_loop(
     package: WorkPackage,
     model: Model,
     *,
-    source: Path = SOURCE,
-    repo: Path = WORK,
+    source: Path = settings.SOURCE_REPO,
+    repo: Path = settings.DEV_REPO,
     seconds: float | None = None,
 ) -> tuple[BoxResult, str]:
     """Run the loop to the end of its budget; return the result and the failure class, if any."""
     budget = package.budget
     total = seconds if seconds is not None else budget.max_minutes * 60
-    loop_seconds = max(total - RESERVE_SECONDS, total / 2)
+    loop_seconds = max(total - settings.TEST_RESERVE_SECONDS, total / 2)
     hooks = BudgetHooks(budget.max_tokens)
     status, failure = BoxStatus.COMPLETED, ""
     try:
@@ -401,7 +392,9 @@ async def run_loop(
             instructions=INSTRUCTIONS,
             tools=list(make_tools(repo, package)),
             model=RetryLostCalls(model),
-            model_settings=ModelSettings(max_tokens=MAX_OUTPUT, temperature=TEMPERATURE),
+            model_settings=ModelSettings(
+                max_tokens=settings.MAX_REPLY_TOKENS, temperature=settings.TEMPERATURE
+            ),
             hooks=hooks,
         )
         async with asyncio.timeout(loop_seconds):
@@ -440,7 +433,9 @@ async def main(argv: Sequence[str]) -> None:
     model_name, raw = argv
     package = WorkPackage.model_validate_json(raw)
     tracer = tracing.start_tracing()  # also stops the SDK sending traces to api.openai.com
-    client = AsyncOpenAI(base_url=RELAY, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600)
+    client = AsyncOpenAI(
+        base_url=settings.RELAY_URL, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600
+    )
     model = OpenAIResponsesModel(model=model_name, openai_client=client)
     with tracing.traced_run(tracer, "dev-worker", prompt_of(package)) as span:
         result, failure = await run_loop(package, model)
