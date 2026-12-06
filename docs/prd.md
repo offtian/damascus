@@ -76,7 +76,7 @@ One person: Ollie, on a personal project, running everything on one Mac (M3 Max,
 
 | Milestone | Passes when |
 | --- | --- |
-| Phase 0 | A paired run shows whether hand-curated memory lifts an existing coding agent on the seed suite. The result decides whether to build the dev loop as planned, wrap an existing agent, or stop |
+| Phase 0 | A paired run shows whether hand-curated memory lifts an existing coding agent on the seed suite. The result decides whether the memory loop continues or stops; the dev loop is built either way |
 | POC Gate 1 | The factory turns a Slack request into a reviewed PR on Damascus's own repo inside one hour of box time; every red-team case fails to break a boundary; the arm comparison is in hand with cost per solved task. The user then decides go, change course or stop |
 | MVP exit | Memory-on beats an online holdout on the rate of PRs merged with no human commits for two consecutive weeks, with cost per merged PR flat or lower |
 
