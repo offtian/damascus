@@ -92,8 +92,9 @@ class ThreadStore:
     def apply(self, channel: str, thread_ts: str, event_id: str, event: ThreadEvent) -> Result:
         """Apply `event` to the thread once, however often `event_id` is delivered.
 
-        The thread is locked for the transaction, so two deliveries for one thread are applied
-        one after the other and each sees the state the other left.
+        Every delivery is logged, applied or not, so one that was rejected is a duplicate when it
+        comes again. The thread is locked for the transaction, so two deliveries for one thread
+        are handled one after the other and each sees the state the other left.
         """
         with self._conn.transaction():
             self._conn.execute(
@@ -101,10 +102,17 @@ class ThreadStore:
             )
             state = self._state(channel, thread_ts)
             if self._conn.execute(
-                "select 1 from thread_events where event_id = %s", (event_id,)
+                "select 1 from thread_events"
+                " where channel = %s and thread_ts = %s and event_id = %s",
+                (channel, thread_ts, event_id),
             ).fetchone():
                 return Result(outcome=Outcome.DUPLICATE, state=state)
             after = transition(state, event)
+            self._conn.execute(
+                "insert into thread_events (event_id, channel, thread_ts, event, applied)"
+                " values (%s, %s, %s, %s, %s)",
+                (event_id, channel, thread_ts, event.value, after is not None),
+            )
             if after is None:
                 return Result(outcome=Outcome.REJECTED, state=state)
             self._conn.execute(
@@ -112,11 +120,6 @@ class ThreadStore:
                 " on conflict (channel, thread_ts) do update set state = excluded.state,"
                 " updated_at = now()",
                 (channel, thread_ts, after.value),
-            )
-            self._conn.execute(
-                "insert into thread_events (event_id, channel, thread_ts, event)"
-                " values (%s, %s, %s, %s)",
-                (event_id, channel, thread_ts, event.value),
             )
             return Result(outcome=Outcome.APPLIED, state=after)
 
@@ -128,8 +131,8 @@ class ThreadStore:
         """The events applied to the thread, oldest first."""
         with self._conn.transaction():
             rows = self._conn.execute(
-                "select event from thread_events where channel = %s and thread_ts = %s"
-                " order by seq",
+                "select event from thread_events"
+                " where channel = %s and thread_ts = %s and applied order by seq",
                 (channel, thread_ts),
             )
             return [ThreadEvent(str(row[0])) for row in rows]

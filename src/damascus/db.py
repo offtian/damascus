@@ -21,9 +21,11 @@ def connect() -> psycopg.Connection[tuple[object, ...]]:
 
 def migrate(conn: psycopg.Connection[tuple[object, ...]], folder: Path = MIGRATIONS) -> list[str]:
     """Apply the migrations not yet recorded; the names applied, in order."""
+    # Every statement is inside a transaction block that commits, so the caller gets the
+    # connection back with nothing open and can use `conn.transaction()` as a real transaction.
     with conn.transaction():
         conn.execute("create table if not exists schema_migrations (name text primary key)")
-    applied = {row[0] for row in conn.execute("select name from schema_migrations")}
+        applied = {row[0] for row in conn.execute("select name from schema_migrations")}
     done: list[str] = []
     for path in sorted(folder.glob("*.sql")):
         if path.stem in applied:
