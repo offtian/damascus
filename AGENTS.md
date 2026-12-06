@@ -13,7 +13,7 @@ Plan steps carry gates. Do not write code for a step marked `[NEEDS APPROVAL]` u
 ```sh
 just                                 # list the shortcuts: check, test, fix, build, up, mlflow
 uv sync                              # Python 3.13, deps from uv.lock
-git config core.hooksPath .githooks  # once per clone; pre-commit runs ruff format --check and ruff check
+git config core.hooksPath .githooks  # once per clone; pre-commit runs ruff format --check and ruff check, pre-push refuses a branch behind origin/main (fix: git fetch origin && git rebase origin/main)
 uv run ruff check .
 uv run ruff format --check .         # docs/ and thoughts/ are excluded on purpose
 uv run pyright                       # strict mode, covers src/ and tests/

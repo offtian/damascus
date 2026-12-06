@@ -1,0 +1,14 @@
+#!/bin/sh
+# Blocks a push when the branch is behind origin/main, so PRs stay rebased on main.
+# Enable once per clone: git config core.hooksPath .githooks
+# Fix it: git fetch origin && git rebase origin/main  (or `git rebase-main` if you have that alias)
+
+[ "$(git branch --show-current)" = main ] && exit 0
+git fetch --quiet origin main || {
+    echo "pre-push: could not fetch origin/main, skipping the check" >&2
+    exit 0
+}
+if ! git merge-base --is-ancestor origin/main HEAD; then
+    echo "pre-push: branch is behind origin/main; run: git fetch origin && git rebase origin/main" >&2
+    exit 1
+fi
