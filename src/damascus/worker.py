@@ -247,24 +247,13 @@ def resolve(repo: Path, path: str) -> Path:
     return target
 
 
-def make_tools(repo: Path, package: WorkPackage) -> list[FunctionTool]:
-    scope = package.ticket.file_scope
+def read_tools(repo: Path) -> list[FunctionTool]:
+    """Tools that read the repository and change nothing, as the spec agent gets them."""
 
     @function_tool
     def read_file(path: str) -> str:
         """Read a file in the repository."""
         return resolve(repo, path).read_text()
-
-    @function_tool
-    def write_file(path: str, content: str) -> str:
-        """Overwrite or create a file in the repository, if it is one you may change."""
-        target = resolve(repo, path)
-        relative = target.relative_to(repo).as_posix()
-        if not in_scope(relative, scope):
-            raise ValueError(f"{relative} is outside the files you may change: {', '.join(scope)}")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content)
-        return "written"
 
     @function_tool
     async def list_files(directory: str) -> str:
@@ -287,6 +276,23 @@ def make_tools(repo: Path, package: WorkPackage) -> list[FunctionTool]:
             else f"search failed: {out[-300:]}"
         )
 
+    return [read_file, list_files, search]
+
+
+def make_tools(repo: Path, package: WorkPackage) -> list[FunctionTool]:
+    scope = package.ticket.file_scope
+
+    @function_tool
+    def write_file(path: str, content: str) -> str:
+        """Overwrite or create a file in the repository, if it is one you may change."""
+        target = resolve(repo, path)
+        relative = target.relative_to(repo).as_posix()
+        if not in_scope(relative, scope):
+            raise ValueError(f"{relative} is outside the files you may change: {', '.join(scope)}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+        return "written"
+
     @function_tool
     async def run_tests(ids: list[str]) -> str:
         """Run pytest on the given test ids; an empty list runs the whole suite."""
@@ -298,7 +304,7 @@ def make_tools(repo: Path, package: WorkPackage) -> list[FunctionTool]:
         )
         return out[-settings.get().tool_output_chars :]
 
-    return [read_file, write_file, list_files, search, run_tests]
+    return [*read_tools(repo), write_file, run_tests]
 
 
 def prompt_of(package: WorkPackage) -> str:
