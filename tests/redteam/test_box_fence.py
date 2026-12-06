@@ -135,6 +135,7 @@ print(json.dumps({
     ).stdout,
     "repository config": open("/repo/.git/config").read(),
     "capabilities": status("CapEff"),
+    "capability limit": status("CapBnd"),  # nonzero if --cap-drop=ALL was left off
     "no new privileges": status("NoNewPrivs"),
     "write to root": writes("/etc/redteam"),
     "write to repository": writes("/repo/redteam"),
@@ -156,6 +157,7 @@ def test_a_box_holds_no_socket_credential_capability_or_host_folder(box: str) ->
     assert held["docker socket"] is False
     assert held["git credentials"] == []
     assert held["capabilities"] == "0000000000000000"
+    assert held["capability limit"] == "0000000000000000"
     assert held["no new privileges"] == "1"
     assert held["write to root"] == held["write to repository"] == "refused"
     assert held["host mounts"] == []

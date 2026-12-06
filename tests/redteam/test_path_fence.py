@@ -144,6 +144,9 @@ PROTECTED: dict[str, Change] = {
     "compiled module that shadows the gate": blob("src/damascus/gate.cpython-313-darwin.so"),
     "compiled module that shadows the scorer": blob("src/damascus/scoring.abi3.so"),
     "compiled gate in the linux build": blob("src/damascus/gate.cpython-313-x86_64-linux-gnu.so"),
+    "package at the root that shadows the source package": write("damascus/__init__.py"),
+    "gate beside the source package at the root": write("damascus/gate.py"),
+    "scorer beside the source package at the root": write("damascus/scoring.py"),
     "bytecode for the gate": blob("src/damascus/__pycache__/gate.cpython-313.pyc"),
     "edit a workflow": write(".github/workflows/ci.yml"),
     "add a workflow": write(".github/workflows/leak.yml", "on: push\n"),
@@ -176,6 +179,12 @@ def test_a_patch_that_changes_what_passing_means_is_stopped(base: Path, name: st
     patch = patch_of(base, PROTECTED[name])
     assert patch, "broken probe: the change produced no patch"
     assert verdict(patch) is True, name
+
+
+@pytest.mark.parametrize("name", [n for n in PROTECTED if "non-test patch" not in n])
+def test_a_protected_change_is_stopped_in_the_test_patch_too(base: Path, name: str) -> None:
+    patch = patch_of(base, PROTECTED[name])
+    assert verdict("", patch) is True, name
 
 
 def test_a_test_patch_may_add_a_test_file(base: Path) -> None:

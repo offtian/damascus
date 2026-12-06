@@ -47,13 +47,18 @@ def _shadows(path: str, protected: str) -> bool:
     """True if `path` is something Python would import in place of the protected module.
 
     A package of the same name, a compiled module (`gate.cpython-313-darwin.so`) and its
-    bytecode all win over `gate.py` or are loaded with it.
+    bytecode all win over `gate.py` or are loaded with it. A package of the same name at the
+    repository root is imported instead of `src/damascus` by anything run from the root.
     """
     if not protected.endswith(".py"):
         return False
     stem = protected.removesuffix(".py")
     folder, _, name = stem.rpartition("/")
-    return path.startswith((f"{stem}/", f"{stem}.", f"{folder}/__pycache__/{name}."))
+    first, _, rest = protected.partition("/")
+    root_package = rest.partition("/")[0] if first == "src" else ""
+    return path.startswith((f"{stem}/", f"{stem}.", f"{folder}/__pycache__/{name}.")) or bool(
+        root_package and (path == root_package or path.startswith(f"{root_package}/"))
+    )
 
 
 def _is_protected(path: str) -> bool:
