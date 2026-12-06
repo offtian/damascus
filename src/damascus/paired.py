@@ -1,7 +1,7 @@
 """Compare two Harbor job directories task by task, with a bootstrap interval on the lift.
 
 A trial is read from `<job>/<trial>/result.json`. One that Harbor did not score is dropped from
-both arms: no verifier result, `reward_valid: false` or a recorded exception, as when a run
+both arms: no reward, `reward_valid: false` or a recorded exception, as when a run
 errors or its budget stops it. So only tasks scored in both arms are paired. The lift is the mean
 of (second arm solved) minus (first arm solved) over those pairs. The report promotes the second
 arm only when the 95% percentile interval on that mean is above zero and its cost per solved
@@ -48,7 +48,7 @@ class Report(NamedTuple):
 
 class _Verifier(BaseModel):
     model_config = ConfigDict(frozen=True)
-    rewards: dict[str, float]
+    rewards: dict[str, float] | None = None
 
 
 class _Usage(BaseModel):
@@ -64,6 +64,11 @@ class _AgentResult(BaseModel):
     model_usage: dict[str, _Usage] | None = None  # Harbor writes null before a trajectory
 
 
+class _Step(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    exception_info: object | None = None
+
+
 class _TrialResult(BaseModel):
     """The parts of Harbor's trial result.json this report reads."""
 
@@ -71,6 +76,7 @@ class _TrialResult(BaseModel):
     task_name: str
     reward_valid: bool = True
     exception_info: object | None = None
+    step_results: list[_Step] | None = None  # multi-step tasks record exceptions here
     verifier_result: _Verifier | None = None
     agent_result: _AgentResult | None = None
 
@@ -80,7 +86,15 @@ def read_job(job: Path) -> dict[str, Trial]:
     trials: dict[str, Trial] = {}
     for path in sorted(job.glob("*/result.json")):
         result = _TrialResult.model_validate_json(path.read_text())
-        if result.verifier_result is None or not result.reward_valid or result.exception_info:
+        steps = result.step_results or []
+        rewards = result.verifier_result.rewards if result.verifier_result else None
+        if (
+            not rewards
+            or "reward" not in rewards
+            or not result.reward_valid
+            or result.exception_info
+            or any(step.exception_info for step in steps)
+        ):
             continue
         agent = result.agent_result or _AgentResult()
         # Harbor writes 0.0 at the top when the per-model prices are unknown, so read those
@@ -93,8 +107,7 @@ def read_job(job: Path) -> dict[str, Trial]:
         tokens = None
         if agent.n_input_tokens is not None and agent.n_output_tokens is not None:
             tokens = agent.n_input_tokens + agent.n_output_tokens
-        reward = result.verifier_result.rewards["reward"]
-        trials[result.task_name] = Trial(reward >= 1.0, cost, tokens)
+        trials[result.task_name] = Trial(rewards["reward"] >= 1.0, cost, tokens)
     return trials
 
 

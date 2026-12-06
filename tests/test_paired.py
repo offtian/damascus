@@ -153,3 +153,19 @@ def test_a_trial_with_no_model_usage_does_not_stop_the_report(tmp_path: Path) ->
     kept = read_job(on)
     assert kept["damascus/t0"].cost is None
     assert compare(read_job(off), kept).cost_basis == "tokens"
+
+
+def _edit_trial(job: Path, task: str, **changes: object) -> None:
+    for path in job.glob(f"{task}__*/result.json"):
+        path.write_text(json.dumps(json.loads(path.read_text()) | changes))
+
+
+def test_a_trial_without_a_usable_reward_or_with_a_step_exception_is_dropped(
+    tmp_path: Path,
+) -> None:
+    job = _job(tmp_path, "a", dict.fromkeys(_ids(5), 1.0))
+    _edit_trial(job, "t0", verifier_result={"rewards": None})
+    _edit_trial(job, "t1", verifier_result={"rewards": {"pass": 1.0}})
+    _edit_trial(job, "t2", step_results=[{"exception_info": {"exception_type": "Timeout"}}])
+    _edit_trial(job, "t3", step_results=[{"exception_info": None}])
+    assert set(read_job(job)) == {"damascus/t3", "damascus/t4"}
