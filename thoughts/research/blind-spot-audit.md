@@ -69,14 +69,6 @@ The plans are careful about the things their authors were already worried about 
 
 **What breaks if ignored.** Gate 1 slips by weeks, or the local arms get cut to a handful of tasks and become noise. Budget eval box-hours explicitly, cap turns and tokens rather than wall clock for eval runs, and consider a hosted open-weights endpoint for the eval arms even if dev stays on Ollama.
 
-### H6. "Personal or firm" is not an accounts question
-
-**Finding.** T3 is filed as "which accounts and keys". For someone with an employer it decides whether the project can exist in its current form: IP assignment and outside-activity rules in the employment contract, whether firm code or notes can ever touch it, and whether the eventual users are you alone or a firm team.
-
-**Evidence.** decision T3; Plan 2's fallback "run the POC in a personal workspace; revisit at MVP".
-
-**What breaks if ignored.** If the target is the firm, the stack (personal Slack, Obsidian notes, hosted models, Ollama on a personal machine) is rebuilt at MVP under compliance review, and any personal-time IP may need disclosure. If the target is personal, several production-grade choices (EKS, gVisor, RLS multi-tenancy) are cost without a user. **This needs your answer before Plan 2 Phase 1.**
-
 ### H7. "TRUSTED" is a label on the outcome, not on the content
 
 **Finding.** Plan 3 step 1.2 marks a learning TRUSTED if it comes from a gate PASS plus your merge. But the extractor reads the whole transcript, which includes repo files, READMEs, test output and anything the spec carried in. A successful ticket that read a planted instruction yields a TRUSTED learning containing it, which then enters every future offline box. The extractor is also itself an injection target, since it is an LLM reading untrusted text.
@@ -127,9 +119,8 @@ Three places where a label is standing in for the thing: "offline" (H3), "TRUSTE
 
 These are the inputs for an impact-ranked interview if you want one.
 
-1. **Personal or firm** (H6): is this a personal project, or one you intend to bring into an employer? Have you checked your contract's IP and outside-activity terms?
-2. **Pre-experiment** (H1): will you spend a week testing whether curated memory lifts a wrapped CLI on the seed suite before building the factory?
-3. **Target repo** (H4): keep dogfooding on the Damascus repo with protected paths, or point the POC at a different repo?
-4. **Memory split** (H2): may a replay task only see learnings from PRs merged before its base commit, and where do seed-repo learnings come from?
-5. **CI trust** (H3): will agent branches run CI without secrets, or will gate() run tests in its own box instead of trusting Actions?
-6. **Eval compute** (H5): how many GPU-hours a week can evals use, and is a hosted open-weights endpoint acceptable for the eval arms?
+1. **Pre-experiment** (H1): will you spend a week testing whether curated memory lifts a wrapped CLI on the seed suite before building the factory?
+2. **Target repo** (H4): keep dogfooding on the Damascus repo with protected paths, or point the POC at a different repo?
+3. **Memory split** (H2): may a replay task only see learnings from PRs merged before its base commit, and where do seed-repo learnings come from?
+4. **CI trust** (H3): will agent branches run CI without secrets, or will gate() run tests in its own box instead of trusting Actions?
+5. **Eval compute** (H5): how many GPU-hours a week can evals use, and is a hosted open-weights endpoint acceptable for the eval arms?
