@@ -5,7 +5,13 @@ from pathlib import Path
 from damascus.paired import compare, read_job
 
 
-def _job(root: Path, name: str, trials: Mapping[str, float | None], cost: float = 0.0) -> Path:
+def _job(
+    root: Path,
+    name: str,
+    trials: Mapping[str, float | None],
+    cost: float | None = 0.0,
+    invalid: tuple[str, ...] = (),
+) -> Path:
     job = root / name
     job.mkdir(parents=True)
     for task, reward in trials.items():
@@ -14,6 +20,8 @@ def _job(root: Path, name: str, trials: Mapping[str, float | None], cost: float 
         result: dict[str, object] = {
             "task_name": f"damascus/{task}",
             "agent_result": {"cost_usd": cost},
+            "reward_valid": task not in invalid,
+            "exception_info": None if task not in invalid else {"exception_type": "Stopped"},
             "verifier_result": None if reward is None else {"rewards": {"reward": reward}},
         }
         (trial / "result.json").write_text(json.dumps(result))
@@ -77,4 +85,32 @@ def test_the_same_inputs_give_the_same_interval(tmp_path: Path) -> None:
 def test_no_pairs_is_not_promoted(tmp_path: Path) -> None:
     report = compare(read_job(_job(tmp_path, "off", {})), read_job(_job(tmp_path, "on", {})))
     assert report.pairs == 0
+    assert not report.promote
+
+
+def test_a_trial_harbor_marks_invalid_is_dropped_from_both_arms(tmp_path: Path) -> None:
+    ids = _ids(20)
+    off = _job(tmp_path, "off", dict.fromkeys(ids, 0.0), invalid=tuple(ids[:10]))
+    on = _job(tmp_path, "on", {t: float(i < 10) for i, t in enumerate(ids)})
+    assert len(read_job(off)) == 10
+    report = compare(read_job(off), read_job(on))
+    assert report.pairs == 10
+    assert report.lift == 0
+
+
+def test_the_smallest_detectable_lift_depends_on_the_task_count_alone(tmp_path: Path) -> None:
+    same = dict.fromkeys(_ids(18), 0.0)
+    report = compare(read_job(_job(tmp_path, "off", same)), read_job(_job(tmp_path, "on", same)))
+    assert 0.2 < report.minimum_detectable < 0.3
+    one = compare({"t": read_job(_job(tmp_path, "a", {"t": 0.0}))["damascus/t"]}, {})
+    assert one.minimum_detectable == float("inf")
+
+
+def test_an_arm_with_no_cost_data_is_not_promoted(tmp_path: Path) -> None:
+    ids = _ids(40)
+    off = _job(tmp_path, "off", {t: float(i < 5) for i, t in enumerate(ids)}, cost=0.5)
+    on = _job(tmp_path, "on", {t: float(i < 25) for i, t in enumerate(ids)}, cost=None)
+    report = compare(read_job(off), read_job(on))
+    assert report.low > 0
+    assert report.cost_per_solved_on is None
     assert not report.promote

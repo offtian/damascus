@@ -1,17 +1,18 @@
 """Compare two Harbor job directories task by task, with a bootstrap interval on the lift.
 
-A trial is read from `<job>/<trial>/result.json`. One with no verifier result, because the run
-errored or its budget stopped it, is dropped from both arms, so only tasks scored in both arms
-are paired. The lift is the mean of (second arm solved) minus (first arm solved) over those
-pairs. The report promotes the second arm only when the 95% percentile interval on that mean is
-above zero and its cost per solved task is no higher than the first arm's.
+A trial is read from `<job>/<trial>/result.json`. One that Harbor did not score is dropped from
+both arms: no verifier result, `reward_valid: false` or a recorded exception, as when a run
+errors or its budget stops it. So only tasks scored in both arms are paired. The lift is the mean
+of (second arm solved) minus (first arm solved) over those pairs. The report promotes the second
+arm only when the 95% percentile interval on that mean is above zero and its cost per solved
+task is no higher than the first arm's; a cost the run did not report counts as unknown, not
+zero.
 
     uv run python -m damascus.paired data/jobs/memory-off data/jobs/memory-on
 """
 
 import math
 import random
-import statistics
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -20,11 +21,15 @@ from pydantic import BaseModel, ConfigDict
 
 RESAMPLES = 10_000
 Z_ALPHA_PLUS_BETA = 2.8  # 5% two-sided significance and 80% power
+# Spread of one task's paired difference (solved in only one arm counts +1 or -1), taken as 12%
+# of tasks flipping. It depends on the memory file, not on the sample, so the smallest lift the
+# task count can detect is stated before the arms are compared: about 0.10 on 100 tasks.
+ASSUMED_SPREAD = 0.35
 
 
 class Trial(NamedTuple):
     solved: bool
-    cost: float
+    cost: float | None  # None when the run did not report one
 
 
 class Report(NamedTuple):
@@ -53,6 +58,8 @@ class _TrialResult(BaseModel):
 
     model_config = ConfigDict(frozen=True)
     task_name: str
+    reward_valid: bool = True
+    exception_info: object | None = None
     verifier_result: _Verifier | None = None
     agent_result: _AgentResult | None = None
 
@@ -62,17 +69,21 @@ def read_job(job: Path) -> dict[str, Trial]:
     trials: dict[str, Trial] = {}
     for path in sorted(job.glob("*/result.json")):
         result = _TrialResult.model_validate_json(path.read_text())
-        if result.verifier_result is None:
+        if result.verifier_result is None or not result.reward_valid or result.exception_info:
             continue
         cost = result.agent_result.cost_usd if result.agent_result else None
         reward = result.verifier_result.rewards["reward"]
-        trials[result.task_name] = Trial(reward >= 1.0, cost or 0.0)
+        trials[result.task_name] = Trial(reward >= 1.0, cost)
     return trials
 
 
 def _cost_per_solved(trials: list[Trial]) -> float | None:
+    """Total cost over solved tasks; None if nothing was solved or a cost is unknown."""
     solved = sum(t.solved for t in trials)
-    return sum(t.cost for t in trials) / solved if solved else None
+    costs = [t.cost for t in trials]
+    if not solved or None in costs:
+        return None
+    return sum(c for c in costs if c is not None) / solved
 
 
 def compare(off: dict[str, Trial], on: dict[str, Trial]) -> Report:
@@ -85,16 +96,18 @@ def compare(off: dict[str, Trial], on: dict[str, Trial]) -> Report:
     rng = random.Random(0)  # fixed, so a report can be reproduced
     means = sorted(sum(rng.choices(diffs, k=len(diffs))) / len(diffs) for _ in range(RESAMPLES))
     low, high = means[int(0.025 * RESAMPLES)], means[int(0.975 * RESAMPLES) - 1]
-    sd = statistics.stdev(diffs) if len(diffs) > 1 else math.inf
     cost_off, cost_on = _cost_per_solved(off_trials), _cost_per_solved(on_trials)
-    # no solved task in the first arm leaves nothing to be dearer than
-    no_dearer = cost_off is None or (cost_on is not None and cost_on <= cost_off)
+    # a first arm that solved nothing leaves nothing to be dearer than; otherwise an unknown
+    # cost on either side cannot show the second arm is no dearer
+    no_dearer = not any(t.solved for t in off_trials) or (
+        cost_off is not None and cost_on is not None and cost_on <= cost_off
+    )
     return Report(
         pairs=len(tasks),
         lift=sum(diffs) / len(diffs),
         low=low,
         high=high,
-        minimum_detectable=Z_ALPHA_PLUS_BETA * sd / math.sqrt(len(diffs)),
+        minimum_detectable=Z_ALPHA_PLUS_BETA * ASSUMED_SPREAD / math.sqrt(len(diffs)),
         cost_per_solved_off=cost_off,
         cost_per_solved_on=cost_on,
         promote=low > 0 and no_dearer,
