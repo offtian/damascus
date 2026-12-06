@@ -298,7 +298,10 @@ def make_tools(repo: Path, package: WorkPackage) -> list[FunctionTool]:
     async def run_tests(ids: list[str]) -> str:
         """Run pytest on the given test ids; an empty list runs the whole suite."""
         _, out = await run(
-            [*PYTEST, "-p", "no:cacheprovider", "-q", *ids], repo, TOOL_SECONDS, env_for_tests(repo)
+            [*PYTEST, "-p", "no:cacheprovider", "-q", *ids],
+            repo,
+            TOOL_SECONDS,
+            env_for_tests(repo),
         )
         return out[-TAIL:]
 
@@ -314,7 +317,7 @@ def prompt_of(package: WorkPackage) -> str:
     if package.recall.learnings:
         parts.append(
             "Notes from earlier work:\n"
-            + "\n".join(f"- {l.text}" for l in package.recall.learnings)
+            + "\n".join(f"- {learning.text}" for learning in package.recall.learnings)
         )
     return "\n\n".join(parts)
 
@@ -412,13 +415,13 @@ async def run_loop(
         status = BoxStatus.BUDGET_EXHAUSTED
     except TimeoutError:
         status = BoxStatus.TIMED_OUT
-    except Exception as exc:  # noqa: BLE001 - every failure still produces a result
+    except Exception as exc:
         status, failure = BoxStatus.ERROR, type(exc).__name__
     try:
         return await build_result(
             package, repo, status, hooks.turns, hooks.usage.total_tokens, total - loop_seconds
         ), failure
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         ticket = package.ticket
         empty = BoxResult(
             ticket_id=ticket.ticket_id,

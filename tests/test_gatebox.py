@@ -151,5 +151,7 @@ def test_a_suite_that_runs_too_long_cannot_be_checked(source: Path) -> None:
         ("t.py::a", set[str](), set[str](), False),
     ],
 )
-def test_acceptance_entries(entry: str, passed: set[str], failed: set[str], expected: bool) -> None:
+def test_acceptance_entries(
+    entry: str, passed: set[str], failed: set[str], expected: bool
+) -> None:
     assert gatebox.accepted(entry, passed, failed) is expected

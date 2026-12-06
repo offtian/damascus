@@ -1,4 +1,4 @@
-"""The spec reviewer: read a patch against the ticket's spec and say whether it does what was asked.
+"""The spec reviewer: read a patch against the ticket's spec and say if it does what was asked.
 
 Runs in a box on the relay, from the repository image, in the agent environment:
 
@@ -182,7 +182,8 @@ async def main(argv: Sequence[str]) -> None:
     client = AsyncOpenAI(base_url=RELAY, api_key=os.environ["DAMASCUS_RELAY_KEY"], timeout=600)
     request = decode(packed)
     with tracing.traced_run(tracer, "reviewer", prompt_of(request)) as span:
-        answer = await review(request, OpenAIResponsesModel(model=model_name, openai_client=client))
+        model = OpenAIResponsesModel(model=model_name, openai_client=client)
+        answer = await review(request, model)
         tracing.record_outcome(span, answer["reasons"], {"verdict": answer["verdict"]})
     print("REVIEW " + json.dumps(answer), flush=True)
 

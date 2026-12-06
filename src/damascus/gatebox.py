@@ -1,4 +1,4 @@
-"""The gate box: apply a patch to a fresh checkout and say whether the repository's own tests accept it.
+"""The gate box: apply a patch to a fresh checkout and say if the repository's tests accept it.
 
 Runs in a box with no network, from the repository image. It reads one JSON request on stdin
 (`base_commit`, `patch`, `test_patch`, `acceptance_tests`) and answers with its exit status, which

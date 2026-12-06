@@ -128,7 +128,7 @@ def _gate_box(name: str, image: str, request: str) -> int:
 
 
 def box_result(log: str) -> BoxResult:
-    """The BoxResult on the last RESULT line of a box's log; code the agent ran may print others."""
+    """The BoxResult on the last RESULT line of a box's log; code the agent ran may print more."""
     lines = [line for line in log.splitlines() if line.startswith("RESULT ")]
     if not lines:
         raise ValueError("the box printed no result")
