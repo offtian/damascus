@@ -44,6 +44,11 @@ RUN mkdir /repo && git -C /seed archive "$BASE_COMMIT" | tar -x -C /repo
 FROM python:3.13-slim AS task
 RUN apt-get update && apt-get install -y --no-install-recommends git make procps \
     && rm -rf /var/lib/apt/lists/* && useradd --create-home box
+# mini-swe-agent at the version inspect_swe pins, in its own environment, so the sandbox
+# needs no network to install it. Releases newer than a week before this was added are ignored.
+RUN pip install --no-cache-dir uv==0.11.26 && uv venv -q /opt/mini \
+    && VIRTUAL_ENV=/opt/mini uv pip install -q --exclude-newer 2026-11-28 mini-swe-agent==2.2.3 litellm==1.111.0 \
+    && ln -s /opt/mini/bin/mini /usr/local/bin/mini
 COPY --from=seed /opt/venv /opt/venv
 COPY --from=seed-checkout --chown=box /repo /repo
 ENV PATH=/opt/venv/bin:$PATH PYTHONPATH=/repo/src
