@@ -77,7 +77,8 @@ def start(
         if left <= 0:
             raise BudgetExhausted(f"${MONTHLY_BUDGET_USD:.2f} a month is spent")
         # Each key's cap is checked on its own, so boxes started together can spend more than
-        # what is left of the month's budget. Reserving each running key's unspent budget would close the gap.
+        # what is left of the month's budget. Reserving each running key's unspent budget
+        # would close the gap.
         budget_usd = min(budget_usd, left)
     with _starting:  # count and run together, or two starts could both pass the count
         if local and _running_local() >= MAX_LOCAL_BOXES:
@@ -117,11 +118,13 @@ def stop(name: str) -> None:
     revoke_key(name)
 
 
+_NAME_AND_DEADLINE = f'{{{{.Names}}}} {{{{.Label "{LABEL}"}}}}'
+
+
 def reap(now: float | None = None) -> list[str]:
     """Kill every box past its deadline and revoke its key; returns their names."""
     listed = subprocess.run(
-        ["docker", "ps", "-a", "--filter", f"label={LABEL}"]
-        + ["--format", f'{{{{.Names}}}} {{{{.Label "{LABEL}"}}}}'],
+        ["docker", "ps", "-a", "--filter", f"label={LABEL}", "--format", _NAME_AND_DEADLINE],
         capture_output=True,
         text=True,
         check=True,

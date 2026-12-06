@@ -52,6 +52,7 @@ new file mode 100644
 
 TASK = TASKS / "openai-agents-python-6319"
 IMAGE = "damascus-task:6319"
+OFFLINE = ("docker", "run", "--rm", "--network=none", "--cap-drop=ALL")
 
 
 def _have_image() -> bool:
@@ -87,9 +88,7 @@ def _verify(image: str, tmp_path: Path, agent_patch: str) -> dict[str, bool]:
     logs.chmod(0o777)
     (logs / "verifier").chmod(0o777)
     subprocess.run(
-        ["docker", "run", "--rm", "--network=none", "--cap-drop=ALL"]
-        + [f"--volume={logs}:/logs", image]
-        + ["sh", "/tests/test.sh"],
+        [*OFFLINE, f"--volume={logs}:/logs", image, "sh", "/tests/test.sh"],
         capture_output=True,
         check=True,
         timeout=2000,

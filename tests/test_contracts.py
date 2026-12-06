@@ -1,8 +1,7 @@
 import json
 
 import pytest
-from hypothesis import given
-from hypothesis import strategies as st
+from hypothesis import given, strategies as st
 from pydantic import ValidationError
 
 from damascus.contracts import (
@@ -39,7 +38,9 @@ budgets = st.builds(
     max_tokens=pos,
     max_minutes=st.integers(min_value=1, max_value=MAX_BOX_MINUTES),
 )
-learnings = st.builds(Learning, learning_id=text, text=text, provenance=st.sampled_from(Provenance))
+learnings = st.builds(
+    Learning, learning_id=text, text=text, provenance=st.sampled_from(Provenance)
+)
 recalls = st.builds(
     RecallPackage,
     release_id=st.none() | text,

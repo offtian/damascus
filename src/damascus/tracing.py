@@ -297,7 +297,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         sent, rejected = upload(sys.stdin, args.server, args.experiment_id)
         print(f"sent {sent} spans, rejected {rejected}")
         return 1 if rejected else 0  # so a caller keeps the log, which may be the only copy
-    with subprocess.Popen(args.command, stdout=subprocess.PIPE, text=True, errors="replace") as run:
+    with subprocess.Popen(
+        args.command, stdout=subprocess.PIPE, text=True, errors="replace"
+    ) as run:
         assert run.stdout is not None
         sent, kept = follow(run.stdout, args.server, args.experiment_id, sys.stdout)
     if sent:

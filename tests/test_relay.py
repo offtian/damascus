@@ -4,7 +4,7 @@ import time
 from collections.abc import Sequence
 
 import pytest
-from relay_env import CHAT, IMAGE, MODEL, RELAY, from_box, needs_relay
+from relay_env import BOX, CHAT, MODEL, RELAY, from_box, needs_relay
 
 from damascus.relay import check, mint_key
 
@@ -28,8 +28,16 @@ def test_check_allows_plain_model_calls() -> None:
         ("/v1/responses", b"[]", "body is not a JSON object"),
         ("/v1/responses", _body(model=MODEL, api_base="http://x"), "fields not allowed: api_base"),
         ("/v1/chat/completions", _body(user_config={}), "fields not allowed: user_config"),
-        ("/v1/responses", _body(metadata={}, api_key="k"), "fields not allowed: api_key, metadata"),
-        ("/v1/responses", _body(tools=[{"type": "web_search"}]), "only function tools are allowed"),
+        (
+            "/v1/responses",
+            _body(metadata={}, api_key="k"),
+            "fields not allowed: api_key, metadata",
+        ),
+        (
+            "/v1/responses",
+            _body(tools=[{"type": "web_search"}]),
+            "only function tools are allowed",
+        ),
         ("/v1/responses", _body(tools=[{"type": "mcp"}]), "only function tools are allowed"),
         ("/v1/responses", _body(tools={}), "tools is not a list"),
     ],
@@ -97,8 +105,7 @@ with urllib.request.urlopen(urllib.request.Request(url, body.encode(), headers),
 def test_streamed_replies_pass_through() -> None:
     body = json.dumps({**CHAT, "stream": True})
     out = subprocess.run(
-        ["docker", "run", "--rm", "-i", "--network", "damascus-box", IMAGE]
-        + ["python", "-", f"{RELAY}/v1/chat/completions", body, _key()],
+        [*BOX, "python", "-", f"{RELAY}/v1/chat/completions", body, _key()],
         input=_STREAM,
         capture_output=True,
         text=True,

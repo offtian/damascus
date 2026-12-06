@@ -58,7 +58,13 @@ def model_reply(_: dict[str, str], body: bytes) -> bytes:
             "content": [{"type": "output_text", "text": "done", "annotations": []}],
         }
         if done
-        else {"type": "function_call", "id": "f", "call_id": "c", "name": "ping", "arguments": "{}"}
+        else {
+            "type": "function_call",
+            "id": "f",
+            "call_id": "c",
+            "name": "ping",
+            "arguments": "{}",
+        }
     )
     usage = {
         "input_tokens": 3,

@@ -12,6 +12,7 @@ import pytest
 
 SECRETS = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "damascus/relay.env"
 IMAGE = "damascus-spike-box"
+BOX = ("docker", "run", "--rm", "-i", "--network", "damascus-box", IMAGE)  # beside the relay
 MODEL = "qwen3.6:latest"
 RELAY = "http://relay:8080"
 CHAT: dict[str, object] = {
@@ -60,8 +61,7 @@ def from_box(key: str, *calls: tuple[str, Mapping[str, object]]) -> list[str]:
     """The status of each (url, body) POST, made from a box with `key`."""
     args = [f"{url} {json.dumps(body)}" for url, body in calls]
     return subprocess.run(
-        ["docker", "run", "--rm", "-i", "--network", "damascus-box", IMAGE, "python", "-", key]
-        + args,
+        [*BOX, "python", "-", key, *args],
         input=_PROBE,
         capture_output=True,
         text=True,

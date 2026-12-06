@@ -390,7 +390,8 @@ def task_files(
 
 def task_images() -> None:
     """Build the scorer image and every exported task's image. An unchanged image comes from
-    Docker's build cache in under a second; a changed Dockerfile stage is rebuilt for every task."""
+    Docker's build cache in under a second; a changed Dockerfile stage is rebuilt for every
+    task."""
     _docker_build("--target=scorer", f"--tag={SCORER_IMAGE}")
     for folder in sorted(TASKS.iterdir()):
         task = tomllib.loads((folder / "task.toml").read_text())

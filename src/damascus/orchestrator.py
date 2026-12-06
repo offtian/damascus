@@ -11,6 +11,7 @@ import posixpath
 import tempfile
 from datetime import timedelta
 from enum import StrEnum
+from pathlib import Path
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
@@ -52,7 +53,7 @@ async def _changed_paths(patch: str, *flags: str) -> list[str] | None:
             *flags,
             "-",
             cwd=empty,
-            env={**os.environ, "GIT_CEILING_DIRECTORIES": os.path.dirname(empty)},
+            env={**os.environ, "GIT_CEILING_DIRECTORIES": str(Path(empty).parent)},
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
