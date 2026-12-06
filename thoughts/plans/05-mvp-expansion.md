@@ -10,16 +10,14 @@ Once POC Gate 1 says go, widen the agent from "Slack plus one repo" to the full 
 - **Notion and Obsidian are read-only context**, never write targets, at least for MVP.
 - **Research runs in its own online box** that receives only the question and returns structured results; the dev box stays offline.
 - **External content passes a secret scan and two injection classifiers; either can block.** Reason: factory trust boundary.
-- **Personal project** (Ollie, 5 Dec): no Kubernetes, no EKS, no multi-tenancy. The MVP runtime is your Mac plus Modal (an MVP option; the POC is all local, decided by Ollie on 5 Dec, and the $30 Modal credit stays unused until then): Modal Sandboxes for every box, vLLM on Modal GPUs for open-weights models that do not fit the Mac.
+- **Personal project** (Ollie, 5 Dec): no Kubernetes, no EKS, no multi-tenancy. The MVP runtime is your Mac plus Modal: Modal Sandboxes for every box, vLLM on Modal GPUs for open-weights models that do not fit the Mac.
 
-## Key unresolved issues
+## Open items
 
-- **Gate 1 outcome** \[TBC\] · may change which steps are worth doing · Plan 4. **Phase 1 should not start before it.**
-- **Obsidian access path** \[TBC\] · git-synced vault cloned read-only (proposed) vs a local plugin or MCP · you.
-- **Notion scope** \[TBC\] · which pages; official Notion MCP read-only vs export · you.
-- **Monthly Modal ceiling** \[TBC\] · sets how many boxes and GPU hours the MVP can use · you.
-- **Secret scanner** \[TBC\] · the open source research recommends Betterleaks or gitleaks in offline mode; not yet confirmed · you. Injection classifiers are decided in Plan 3 (Horizon-Labs guard plus Prompt Guard 2, licence check pending).
-- **Notion and Obsidian readers** \[TBC\] · the open source research found nothing to adopt off the shelf and recommends thin read-only readers over the hosted Notion MCP and community Obsidian MCPs; this bears on step 1.1 · you.
+- The Gate 1 outcome may change which steps are worth doing. Phase 1 does not start before it.
+- Obsidian and Notion access, and which content is in scope: step 1.1.
+- Monthly Modal ceiling: step 1.3.
+- Secret scanner: not chosen. Injection classifiers are decided in Plan 3.
 
 ## Phased plan
 

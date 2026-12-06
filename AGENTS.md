@@ -32,9 +32,9 @@ If the shell has another project's virtualenv active, uv warns that `VIRTUAL_ENV
 ## Where things live
 
 - `docs/` holds only the two authoritative documents. `docs/prd.md` says what is being built and the success criteria. `docs/decisions.md` holds the critical decisions and the decision log (T1 to T13, cited by number across the plans). These win over anything in `thoughts/`.
-- `thoughts/plans/` holds the step-by-step implementation plans: `00-overview.md` (run order, where each component runs, hosting options) and `01` to `05`, one per workstream.
+- `thoughts/plans/` holds the step-by-step implementation plans: `00-overview.md` (status, run order, where each component runs) and `01` to `05`, one per workstream.
 - `thoughts/design-plan.md` holds the reasoning and the sketches the plans call "the design doc": the learning loop, the Postgres data model, the `EventSink` and `Recall` protocols, and the Agents SDK wiring.
-- `thoughts/research/` holds two point-in-time reports kept as written (blind-spot audit, open-source landscape). Parts of them describe a dropped EKS/production direction.
+- `thoughts/research/` holds point-in-time reports kept as written (blind-spot audit, open-source landscape, spike results) and `planning-alternatives-and-discussion.md`, which holds options weighed, estimates and the context behind open questions. None of it is a requirement; parts describe a dropped EKS/production direction.
 
 When a decision changes, update `docs/decisions.md` and every plan that cites it, rather than adding a "what changed" note. Keep `docs/` to those two files; new plans, notes and research go in `thoughts/`.
 

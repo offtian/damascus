@@ -21,11 +21,8 @@ Decided after the blind-spot audit:
 - **Eval runs are capped by turns and tokens, not wall clock**, so slow hardware does not count as model failure.
 - **Runs are keyed by model digest or dated snapshot**, not by tag or alias.
 - **Seed repo: `openai/openai-agents-python`**, mining only PRs merged after the models' training cutoffs.
+- **Hosted baseline model and monthly token budget:** Claude Sonnet 5.5, capped at $50 a month (T4). No hosted call until you add a provider key and a cost estimate from local pilot runs is written down.
 - **Offline optimiser after Gate 1:** GEPA / gskill as the single optimiser for prompts and skills, trained on SWE-smith synthetic tasks, with mined PRs held out as the test set.
-
-## Key unresolved issues
-
-- **Hosted baseline model and monthly token budget:** Claude Sonnet 5.5, capped at $50 a month (decision T4, decided under delegation, 5 Dec). No hosted call until you add a provider key and a cost estimate from local pilot runs is written down.
 
 ## Local eval schedule
 
@@ -39,7 +36,7 @@ Decided after the blind-spot audit:
 | Gate 1 open-weights arms (memory on and off), 1 seed | 200 | 20 to 40 min | 2 | 35 to 65 hours, four to seven nights | $0 |
 | Extra seeds on tasks where arms disagree | about a third of the above |  |  | about one more week of nights | Mostly $0 |
 
-So all-local is workable: Phase 0 takes one or two evenings, and a full Gate 1 sweep takes roughly two to three weeks of overnight runs. Runs are capped by turns and tokens, not wall clock, so slower local inference does not count as model failure. The Mac must stay awake during runs. If the schedule becomes the bottleneck, the hosted and CLI arms are the easiest to move to Modal, at about $20 for one seed against your $30 credit.
+So all-local is workable: Phase 0 takes one or two evenings, and a full Gate 1 sweep takes roughly two to three weeks of overnight runs. Runs are capped by turns and tokens, not wall clock, so slower local inference does not count as model failure. The Mac must stay awake during runs.
 
 ## Phased plan
 
