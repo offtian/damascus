@@ -150,16 +150,52 @@ def test_a_human_confirmed_learning_needs_the_confirmer_and_the_exact_text(conn:
             insert_learning(conn, CONFIRMED_BY_HUMAN | wrong)
 
 
-def test_a_learning_has_text(conn: Conn) -> None:
+BLANKS = [
+    "",
+    " ",
+    "\n",
+    "\t",
+    "\r\n",
+    "\u00a0",
+    "\u200b",
+    "\u0085",  # next line
+    "\u2028",  # line separator
+    "\u3000",  # ideographic space
+    "\u00ad",  # soft hyphen
+    "\u3164",  # hangul filler
+    "\u2800",  # braille blank
+    "\ufe0f",  # variation selector
+    "\u0301",  # a combining mark with nothing to combine with
+    "\u0007",
+    "\u007f",
+    "\U000e0020",  # a tag space
+    " \n\t\u00a0\u3000 ",
+]
+WORDS = ["a", "é", "日本", "😀", "x y", " x ", "\u0301e"]
+
+
+def test_a_learning_has_text_and_a_confirmer_has_a_name(conn: Conn) -> None:
     conn.execute(f"set role {ORCHESTRATOR}")
-    empty = hashlib.sha256(b"").hexdigest()
-    for body in ("", "   "):
+    for blank in BLANKS:
+        digest = hashlib.sha256(blank.encode()).hexdigest()
         with pytest.raises(errors.CheckViolation):
-            insert_learning(conn, {"body": body})
+            insert_learning(conn, {"body": blank})
         with pytest.raises(errors.CheckViolation):
             insert_learning(
-                conn, CONFIRMED_BY_HUMAN | {"body": body, "confirmed_body_hash": empty}
+                conn, CONFIRMED_BY_HUMAN | {"body": blank, "confirmed_body_hash": digest}
             )
+        with pytest.raises(errors.CheckViolation):
+            insert_learning(conn, CONFIRMED_BY_HUMAN | {"confirmed_by": blank})
+
+
+def test_what_counts_as_text_does_not_depend_on_the_database_locale(url: str) -> None:
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute("create database c_locale template template0 locale 'C' encoding 'UTF8'")
+    with psycopg.connect(url.replace("/postgres?", "/c_locale?"), autocommit=True) as c_locale:
+        db.migrate(c_locale)
+        for text, expected in [(blank, False) for blank in BLANKS] + [(w, True) for w in WORDS]:
+            row = c_locale.execute("select has_text(%s)", (text,)).fetchone()
+            assert row == (expected,), repr(text)
 
 
 def test_a_trusted_learning_needs_an_outcome_that_passed_the_gate_and_merged_untouched(
@@ -366,6 +402,21 @@ def test_raising_a_learning_sends_it_back_to_candidate(conn: Conn) -> None:
     assert rows.fetchall() == []
 
 
+def test_a_change_of_class_is_logged_as_the_transition_it_makes(conn: Conn) -> None:
+    conn.execute(f"set role {ORCHESTRATOR}")
+    learning_id = insert_learning(conn, CONFIRMED_BY_HUMAN)
+    move(conn, learning_id, "active")
+    move(conn, learning_id, "archived")
+    conn.execute("update learnings set provenance = 'UNTRUSTED' where id = %s", (learning_id,))
+    assert status_of(conn, learning_id) == ("candidate",)
+    conn.execute("reset role")
+    log = conn.execute(
+        "select to_status from learning_transitions where learning_id = %s order by at",
+        (learning_id,),
+    )
+    assert [row[0] for row in log] == ["active", "archived", "candidate"]
+
+
 def test_a_database_with_rows_from_the_looser_rules_upgrades(url: str, tmp_path: Path) -> None:
     """Rows the new rules would refuse go back to UNTRUSTED instead of stopping the migration."""
     with psycopg.connect(url, autocommit=True) as admin:
@@ -389,14 +440,24 @@ def test_a_database_with_rows_from_the_looser_rules_upgrades(url: str, tmp_path:
         unconfirmed = insert_learning(conn, old | CONFIRMED_BY_HUMAN | {"confirmed_by": ""})
         blank = insert_learning(conn, old | {"body": " "})
         kept = insert_learning(conn, old | CONFIRMED_BY_HUMAN)
+        # Text the first version of the rule counted as text and the current one does not.
+        hidden_name = insert_learning(conn, old | CONFIRMED_BY_HUMAN | {"confirmed_by": "\u00ad"})
+        hidden_text = insert_learning(conn, old | {"body": "\u3164"})
         assert db.migrate(conn)[0] == "0006_memory_trust"
+        everyone = [trusted, unconfirmed, blank, kept, hidden_name, hidden_text]
         rows = conn.execute(
-            "select id, provenance from learnings where id = any(%s)",
-            ([trusted, unconfirmed, blank, kept],),
+            "select id, provenance, status from learnings where id = any(%s)", (everyone,)
         )
-        assert dict(rows.fetchall()) == {
-            trusted: "UNTRUSTED",
-            unconfirmed: "UNTRUSTED",
-            blank: "UNTRUSTED",
-            kept: "HUMAN",
+        assert {row[0]: row[1:] for row in rows} == {
+            trusted: ("UNTRUSTED", "active"),
+            unconfirmed: ("UNTRUSTED", "active"),
+            blank: ("UNTRUSTED", "rejected"),
+            kept: ("HUMAN", "active"),
+            hidden_name: ("UNTRUSTED", "active"),
+            hidden_text: ("UNTRUSTED", "rejected"),
         }
+        # A row that had no text can be rewritten like any other, and its status has a transition.
+        log = conn.execute(
+            "select to_status from learning_transitions where learning_id = %s", (blank,)
+        )
+        assert log.fetchall() == [("rejected",)]
