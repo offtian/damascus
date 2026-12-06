@@ -20,11 +20,11 @@ up)
     docker network inspect damascus-box >/dev/null 2>&1 || docker network create --internal damascus-box >/dev/null
     docker network inspect damascus-relay >/dev/null 2>&1 || docker network create damascus-relay >/dev/null
     docker rm -f damascus-relay damascus-litellm damascus-relay-db >/dev/null 2>&1 || true
-    docker run -d --name damascus-relay-db --network damascus-relay -v damascus-relay-db:/var/lib/postgresql/data \
+    docker run -d --restart unless-stopped --name damascus-relay-db --network damascus-relay -v damascus-relay-db:/var/lib/postgresql/data \
         -e POSTGRES_USER=litellm -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" "$POSTGRES" >/dev/null
     until docker exec damascus-relay-db pg_isready -q -U litellm; do sleep 1; done
     docker build -q --target relay-litellm -t damascus-relay-litellm "$root" >/dev/null
-    docker run -d --name damascus-litellm --network damascus-relay -p 127.0.0.1:4000:4000 \
+    docker run -d --restart unless-stopped --name damascus-litellm --network damascus-relay -p 127.0.0.1:4000:4000 \
         --cap-drop=ALL --security-opt no-new-privileges \
         -e LITELLM_MASTER_KEY="$LITELLM_MASTER_KEY" \
         -e DATABASE_URL="postgresql://litellm:$POSTGRES_PASSWORD@damascus-relay-db:5432/litellm" \
@@ -32,7 +32,7 @@ up)
         damascus-relay-litellm --config /config.yaml --port 4000 >/dev/null
     docker build -q --target relay-proxy -t damascus-relay-proxy "$root" >/dev/null
     # shellcheck disable=SC2086
-    docker run -d --name damascus-relay --network damascus-relay --user 65532 $harden \
+    docker run -d --restart unless-stopped --name damascus-relay --network damascus-relay --user 65532 $harden \
         -e UPSTREAM=http://damascus-litellm:4000 damascus-relay-proxy >/dev/null
     docker network connect --alias relay damascus-box damascus-relay
     until curl -sf -o /dev/null http://127.0.0.1:4000/health/liveliness; do sleep 2; done
