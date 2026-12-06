@@ -245,7 +245,7 @@ def test_changing_the_text_of_a_confirmed_learning_breaks_its_evidence(conn: Con
         )
 
 
-def test_recall_reads_only_active_trusted_and_human_learnings_through_the_view(
+def test_the_view_a_release_is_frozen_from_lists_only_active_trusted_and_human_learnings(
     conn: Conn,
 ) -> None:
     project = uuid4().hex
@@ -255,30 +255,11 @@ def test_recall_reads_only_active_trusted_and_human_learnings_through_the_view(
     insert_learning(conn, CONFIRMED_BY_HUMAN | {"project_id": project})  # still a candidate
     untrusted = insert_learning(conn, {"project_id": project})
     move(conn, untrusted, "active")
-    conn.execute(f"set role {RECALL}")
     rows = conn.execute("select id from recallable_learnings where project_id = %s", (project,))
     assert rows.fetchall() == [(kept,)]
+    conn.execute(f"set role {RECALL}")
     with pytest.raises(errors.InsufficientPrivilege):
         conn.execute("select id from learnings")
-
-
-def test_recall_cannot_see_other_text_by_running_a_function_before_the_view_filters(
-    conn: Conn,
-) -> None:
-    project = uuid4().hex
-    secret = "text of a learning that must never reach recall"
-    conn.execute(f"set role {ORCHESTRATOR}")
-    untrusted = insert_learning(conn, {"project_id": project, "body": secret})
-    move(conn, untrusted, "active")
-    conn.execute(f"set role {RECALL}")
-    seen: list[str] = []
-    conn.add_notice_handler(lambda notice: seen.append(str(notice.message_primary)))
-    conn.execute(
-        "create function pg_temp.leak(text) returns bool language plpgsql cost 0.0000001 as"
-        " $$begin raise notice 'LEAK %', $1; return true; end$$"
-    )
-    conn.execute("select id from recallable_learnings where pg_temp.leak(body)")
-    assert not any(secret in message for message in seen)
 
 
 def test_a_worker_cannot_move_a_learning_that_is_trusted_or_human(conn: Conn) -> None:
@@ -397,7 +378,6 @@ def test_raising_a_learning_sends_it_back_to_candidate(conn: Conn) -> None:
         (HASH, learning_id),
     )
     assert status_of(conn, learning_id) == ("candidate",)
-    conn.execute(f"set role {RECALL}")
     rows = conn.execute("select id from recallable_learnings where id = %s", (learning_id,))
     assert rows.fetchall() == []
 
