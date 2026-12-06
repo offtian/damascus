@@ -10,8 +10,11 @@ Plan 1 Phase 1 (contracts and spikes). Each step's gate and answer are in [Plan 
 | --- | --- |
 | 1.1 contracts, 1.2 decision table | Approved; merged (PR #1) |
 | 1.5 ticket workflow | Merged (PR #2) |
-| 1.3 spikes | Run; draft (PR #3). OrbStack and Apple `container` untested |
+| 1.3 spikes | Run; merged (PR #3). OrbStack and Apple `container` untested; Docker file sharing not yet limited |
 | 1.4 model shortlist | `qwen3.6:latest` approved as the local model; hosted baseline open (T4) |
+| Agent traces (T13) | Merged (PR #4) |
+| Plan 4 1.1 split date, test speed | Done: split 1 Jul 2026, suite 91 s in a box |
+| Plan 4 1.2 eval set | `damascus.evalset` written; full run in progress |
 
 ## How to use these plans
 
@@ -150,7 +153,7 @@ The picks below come from the [open source research](../research/open-source-lan
 | LiteLLM had two malicious releases in 2026 and a known-exploited MCP CVE | Keep LiteLLM as the relay, but pin it by image digest, verify signatures with cosign, adopt releases only after a week, disable its MCP and custom guardrail features, and front it with a path-allowlist proxy | Plan 1 step 2.2 |
 | Orchestrator should not be a hand-written queue | **Temporal**: one workflow per ticket, each box an activity, signals for waits such as your merge; the local dev server is a single binary. **DBOS** is the lighter fallback. Skip the Temporal–Agents SDK integration for now (it pins an older SDK) | Plan 1 step 1.5 |
 | Codex CLI only speaks the Responses API, so it can't drive Ollama models fairly | **mini-swe-agent** is the main baseline arm (works with any model), **OpenHands CLI** a strong-scaffold arm, Codex only with hosted models. All run through **Inspect AI + inspect\_swe** | Plan 4; decision T5 |
-| Task mining | **Harbor** task format and **RepoLaunch** to build runnable environments from PRs | Plan 4 step 1.2 |
+| Task mining | **Harbor** task format. RepoLaunch dropped: it is an LLM agent, and for one repo with a lockfile a plain Dockerfile is enough (T10) | Plan 4 step 1.2 |
 | Memory layer | The MKG repo has **no licence**, so we borrow its design only. Candidate extractor: the Agents SDK's sandbox Memory, running in-box, with the orchestrator gating results and mounting read-only releases. Spike **Hindsight** (MIT, pgvector) as the recall store | Plan 3 |
 | Offline optimiser | **GEPA / gskill** as the single optimiser for prompts and skills, trained on **SWE-smith** synthetic tasks, with mined PRs held out as the test set | Plan 4, after Gate 1 |
 | Injection classifiers | **Horizon-Labs guard** plus **Prompt Guard 2** (licence check needed). Drop ProtectAI v2 and PIGuard, which flag about 30% of tool outputs falsely. Classifiers are tripwires; the architecture is the defence | Plan 3 step 3.2, Plan 5 |
