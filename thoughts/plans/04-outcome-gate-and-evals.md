@@ -18,7 +18,7 @@ Ticked means built and checked; the note says what is still missing.
 - [ ] 1.4 Run baselines `NEEDS APPROVAL`
 - [ ] 2.1 Fixture replay runner on the Mac `AUTONOMOUS`
 - [ ] 2.2 Walk-forward memory builder `AUTONOMOUS`
-- [ ] 2.3 Memory releases and rollback `AUTONOMOUS`
+- [x] 2.3 Memory releases and rollback `AUTONOMOUS`: a release freezes what recall could read, only the orchestrator can promote or roll one back, and recall can read nothing but `released_learnings`; nothing yet calls `releases.learnings_in`, so no recall, arm or promotion command uses it
 - [ ] 2.4 Recorded replay for the spec agent only `AUTONOMOUS`
 - [x] 3.1 Promotion rule `APPROVED`: the paired report that applies the rule is built
 - [ ] 3.2 Dashboard `AUTONOMOUS`
@@ -170,11 +170,13 @@ Phase 0 needs step 1.1 and a first cut of step 1.2, so those two run first.
 
 #### 2.3 Memory releases and rollback
 
-- **Status:** Not built
+- **Status:** Built
 - **Gate:** \[AUTONOMOUS\]
 - **Goal:** Freeze a set of learnings as a release; point arms at a release id
 - **In and out:** In: Plan 3 store. Out: release table, rollback command
 - **Risk:** Live recall reads unreleased rows
+- **Built:** migration `0010_memory_releases` and `damascus.releases`. A release is a list of learning ids taken from `recallable_learnings` when it is frozen and never edited, deleted or truncated. Its status runs frozen, live, then retired or rolled_back; the database allows one live release and only those moves. `promote` retires the live release and makes a frozen one live; `rollback` marks the live release rolled_back for good and makes the most recently promoted retired one live (none left means recall reads nothing). `python -m damascus.releases freeze | promote ID | rollback` runs them as `memory_orchestrator`. The recall role lost its grant on `recallable_learnings`: it reads `released_learnings` (a release's learnings that are still active and TRUSTED or HUMAN, so a learning withdrawn or demoted after the freeze leaves every release) and `live_release`. Tests: `tests/test_releases.py`
+- **Not done:** the paired report (3.1) does not yet promote a release by itself, and nothing calls `learnings_in`; recall and the `WorkPackage` come with Plan 3 step 3.3
 - **Done when:** Recall only ever reads the pinned release (test)
 
 #### 2.4 Recorded replay for the spec agent only
