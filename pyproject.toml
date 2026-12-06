@@ -8,8 +8,6 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
-    "inspect-ai==0.3.292",
-    "inspect-swe==0.3.3",
     "openai-agents>=0.26.2",
     "openinference-instrumentation-openai-agents>=2.8.7",
     "opentelemetry-exporter-otlp-proto-common>=1.45.2",
@@ -29,11 +27,6 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]
-
-[tool.uv]
-# Packages first brought in by the eval runner may not be newer than a week before they were
-# added. Packages already locked before then keep their versions.
-exclude-newer-package = { aiohappyeyeballs = "2026-11-28T00:00:00Z", fastapi = "2026-11-28T00:00:00Z", jsonpath-ng = "2026-11-28T00:00:00Z", linkify-it-py = "2026-11-28T00:00:00Z", mmh3 = "2026-11-28T00:00:00Z", regex = "2026-11-28T00:00:00Z", soupsieve = "2026-11-28T00:00:00Z", zstandard = "2026-11-28T00:00:00Z" }
 
 [tool.pyright]
 include = ["src", "tests"]

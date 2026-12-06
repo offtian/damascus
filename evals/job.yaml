@@ -1,0 +1,18 @@
+# The eval set run by mini-swe-agent on the local model, through the relay. The memory arm
+# layers evals/memory.yaml on top; scripts/eval.sh runs either.
+jobs_dir: data/jobs
+n_concurrent_trials: 1  # one local model serves every trial
+environment:
+  type: docker
+datasets:
+  - path: data/tasks
+agents:
+  - name: mini-swe-agent
+    model_name: openai/qwen3.6:latest
+    base_url: http://relay:8080/v1
+    model_api_key_name: DAMASCUS_RELAY_KEY
+    # an explicit format keeps the base URL when a config file is also given
+    model_api_format: openai_chat_completions
+    kwargs:
+      skip_install: true  # baked into the task image; the box cannot reach a package index
+      config_file: evals/mini.yaml

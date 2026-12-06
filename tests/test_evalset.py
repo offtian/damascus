@@ -1,6 +1,9 @@
+import tomllib
+
 import pytest
 
 from damascus.evalset import Candidate, Outcomes, Status, classify, parse_log, task_files
+from damascus.scoring import AGENT_DIFF
 
 BASE, MERGE = "a" * 40, "b" * 40
 
@@ -56,9 +59,15 @@ def test_rejections() -> None:
     assert _classify(failing, passing[:2]) is Status.NO_OUTCOMES
 
 
-def test_task_files_describe_an_offline_task() -> None:
+def test_task_files_keep_the_hidden_tests_in_an_offline_verifier() -> None:
     result = classify(CANDIDATE, Outcomes(before=[{"t": F}] * 3, after=[{"t": P}] * 3))
     files = task_files(result, "Fix x", "<!-- template -->\nBody", {"solution": "s", "tests": "t"})
     assert files["instruction.md"] == "# Fix x\n\nBody\n"
-    assert 'network_mode = "no-network"' in files["task.toml"]
+    task = tomllib.loads(files["task.toml"])
+    assert task["verifier"]["environment_mode"] == "separate"
+    assert task["artifacts"] == [str(AGENT_DIFF)]
+    assert "network_mode: none" in files["tests/docker-compose.yaml"]
+    assert "damascus-box" in files["environment/docker-compose.yaml"]
+    # the hidden tests go only to the verifier's image
+    assert files["tests/Dockerfile"].endswith("COPY . /tests\n")
     assert Candidate.model_validate_json(CANDIDATE.model_dump_json()) == CANDIDATE
