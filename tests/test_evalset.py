@@ -61,13 +61,16 @@ def test_rejections() -> None:
 
 def test_task_files_keep_the_hidden_tests_in_an_offline_verifier() -> None:
     result = classify(CANDIDATE, Outcomes(before=[{"t": F}] * 3, after=[{"t": P}] * 3))
-    files = task_files(result, "Fix x", "<!-- template -->\nBody", {"solution": "s", "tests": "t"})
+    patches = {"solution": "s", "tests": "t"}
+    files = task_files(result, "Fix x", "<!-- template -->\nBody", patches, lock_commit=BASE)
     assert files["instruction.md"] == "# Fix x\n\nBody\n"
     task = tomllib.loads(files["task.toml"])
     assert task["verifier"]["environment_mode"] == "separate"
     assert task["artifacts"] == [str(AGENT_DIFF)]
     assert "network_mode: none" in files["tests/docker-compose.yaml"]
     assert "damascus-box" in files["environment/docker-compose.yaml"]
-    # the hidden tests go only to the verifier's image
-    assert files["tests/Dockerfile"].endswith("COPY . /tests\n")
+    assert task["metadata"]["lock_commit"] == BASE
+    # the hidden tests and the scorer go only to the verifier's image
+    assert "COPY --from=damascus-scorer /score.py /tests/score.py" in files["tests/Dockerfile"]
+    assert "tests/score.py" not in files
     assert Candidate.model_validate_json(CANDIDATE.model_dump_json()) == CANDIDATE

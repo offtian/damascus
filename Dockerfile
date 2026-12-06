@@ -58,6 +58,11 @@ WORKDIR /repo
 # changed even if the agent commits.
 RUN git init -q && git add -A && git -c user.name=base -c user.email=base@localhost commit -qm base && git tag base
 
+# The scorer alone. Each task's verifier image copies it in when Harbor builds that image, so a
+# change to the scorer reaches every task without exporting them again.
+FROM scratch AS scorer
+COPY src/damascus/scoring.py /score.py
+
 # A repository at one commit, ready for a box that has no network: dependencies installed from
 # the lockfile, the tools the tests download on first use already fetched, and the whole suite
 # run once with its result kept in the image. The GitHub token is a build secret read by the

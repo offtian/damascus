@@ -20,7 +20,7 @@ Plan 1 Phase 1 (contracts and spikes). Each step's gate and answer are in [Plan 
 | Plan 1 2.1 box image build | Built: `damascus.images` builds an image per (repo, commit); the suite passes at build and offline with identical results, and the token is in no layer. No Postgres sidecar yet, as no test needs one |
 | Plan 1 2.4 dev worker loop | Build it (T25, 6 Dec); no longer waits on Plan 4 0.4, which now decides only the memory loop |
 | Plan 4 1.2 eval set | `damascus.evalset` written; full run in progress |
-| Plan 4 1.3 scorer and runner | Harbor runs the eval set (T5); the scorer runs as each task's separate offline verifier and waits on your sign-off (T15) |
+| Plan 4 1.3 scorer and runner | Harbor runs the eval set (T5); the scorer runs as each task's separate offline verifier, signed off with PR #14 (T15) |
 
 ## How to use these plans
 

@@ -259,7 +259,8 @@ def follow(
     Tracing never fails a run: a line that cannot be loaded is appended to a file. Returns how
     many were sent and that file, if there is one.
     """
-    # ponytail: posts one span at a time while the box waits; queue them if that ever shows
+    # Spans are posted one at a time while the box waits on them. Queue them if that ever
+    # shows up in a run's time.
     sent, kept, reachable = 0, None, True
     for line in lines:
         if not line.startswith(PREFIX):
