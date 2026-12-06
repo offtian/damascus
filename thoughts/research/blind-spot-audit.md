@@ -71,9 +71,9 @@ The plans are careful about the things their authors were already worried about 
 
 ### H6. "Personal or firm" is not an accounts question
 
-**Finding.** T3 is filed as "which accounts and keys". For someone moving into a hedge-fund platform role it decides whether the project can exist in its current form: IP assignment and outside-activity rules in the employment contract, whether firm code or notes can ever touch it, and whether the eventual users are you alone or a firm team.
+**Finding.** T3 is filed as "which accounts and keys". For someone with an employer it decides whether the project can exist in its current form: IP assignment and outside-activity rules in the employment contract, whether firm code or notes can ever touch it, and whether the eventual users are you alone or a firm team.
 
-**Evidence.** decision T3; Plan 2's fallback "run the POC in a personal workspace; revisit at MVP"; the design doc's own note that hosted sandboxes are "likely ruled out at a fund".
+**Evidence.** decision T3; Plan 2's fallback "run the POC in a personal workspace; revisit at MVP".
 
 **What breaks if ignored.** If the target is the firm, the stack (personal Slack, Obsidian notes, hosted models, Ollama on a personal machine) is rebuilt at MVP under compliance review, and any personal-time IP may need disclosure. If the target is personal, several production-grade choices (EKS, gVisor, RLS multi-tenancy) are cost without a user. **This needs your answer before Plan 2 Phase 1.**
 
@@ -127,7 +127,7 @@ Three places where a label is standing in for the thing: "offline" (H3), "TRUSTE
 
 These are the inputs for an impact-ranked interview if you want one.
 
-1. **Personal or firm** (H6): is this a personal project, or one you intend to bring into the fund? Have you checked your contract's IP and outside-activity terms?
+1. **Personal or firm** (H6): is this a personal project, or one you intend to bring into an employer? Have you checked your contract's IP and outside-activity terms?
 2. **Pre-experiment** (H1): will you spend a week testing whether curated memory lifts a wrapped CLI on the seed suite before building the factory?
 3. **Target repo** (H4): keep dogfooding on the Damascus repo with protected paths, or point the POC at a different repo?
 4. **Memory split** (H2): may a replay task only see learnings from PRs merged before its base commit, and where do seed-repo learnings come from?
