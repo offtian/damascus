@@ -144,9 +144,10 @@ async def main(argv: Sequence[str]) -> None:
 
     model_name, packed = argv
     tracer = tracing.start_tracing()
+    client = relay_client()
     request = decode(packed)
     with tracing.traced_run(tracer, "spec-agent", prompt_of(request)) as span:
-        model = OpenAIResponsesModel(model=model_name, openai_client=relay_client())
+        model = OpenAIResponsesModel(model=model_name, openai_client=client)
         answer = await draft(request, model)
         tracing.record_outcome(
             span, answer.spec, {"acceptance_tests": len(answer.acceptance_tests)}

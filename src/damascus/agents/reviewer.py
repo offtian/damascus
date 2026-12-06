@@ -179,9 +179,10 @@ async def main(argv: Sequence[str]) -> None:
 
     model_name, packed = argv
     tracer = tracing.start_tracing()
+    client = relay_client()
     request = decode(packed)
     with tracing.traced_run(tracer, "reviewer", prompt_of(request)) as span:
-        model = OpenAIResponsesModel(model=model_name, openai_client=relay_client())
+        model = OpenAIResponsesModel(model=model_name, openai_client=client)
         answer = await review(request, model)
         tracing.record_outcome(span, answer["reasons"], {"verdict": answer["verdict"]})
     print("REVIEW " + json.dumps(answer), flush=True)
